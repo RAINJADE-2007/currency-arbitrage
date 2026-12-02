@@ -48,7 +48,7 @@ const examples = {
     break_even: '闭环乘积为 1，正好盈亏平衡。',
     disconnected: 'AAA、BBB、CCC 分量的闭环乘积为 1.2，预期收益 20%。',
     near_threshold: '1.00000000001 可形成候选，预期未通过最终收益阈值。',
-    invalid_rate: '汇率为 0，C++ 解析模块完成后应拒绝此输入。',
+    invalid_rate: '汇率为 0，解析将拒绝此输入。',
 };
 
 const statusCopy = {
@@ -97,7 +97,7 @@ function runResult(title, copy, tone = 'neutral', details = []) {
 
 function blankResult() {
     if (native) {
-        runResult('等待检测', '填好对应 C++ 模块后即可在此查看实际结果。');
+        runResult('等待检测', '选择样例或编辑报价后，点击运行检测。');
     } else {
         runResult('当前为静态预览', '在项目目录运行本地服务即可连接 C++ 模块。');
     }
@@ -184,7 +184,7 @@ function applyReferenceSnapshot(snapshot) {
 
 function fillCurrencies() {
     const names = state.graph?.currencies ?? [];
-    for (const id of ['from', 'to', 'remove-currency']) {
+    for (const id of ['from', 'to', 'remove-currency', 'rename-from']) {
         const select = byId(id);
         const current = select.value;
         select.replaceChildren(...names.map(name => new Option(name, name)));
@@ -195,6 +195,11 @@ function fillCurrencies() {
             select.selectedIndex = 1;
         }
     }
+    const start = byId('dag-start');
+    const selected = start.value;
+    start.replaceChildren(new Option('全部币种', ''), ...names.map(name => new Option(name, name)));
+    if (names.includes(selected)) start.value = selected;
+    byId('dag-steps').placeholder = String(names.length || 1);
     const focus = byId('focus-currency');
     focus.replaceChildren(new Option('全部币种', ''), ...names.map(name => new Option(name, name)));
     focus.disabled = names.length === 0;
@@ -217,10 +222,18 @@ function focusCurrency(name) {
 function renderEdges() {
     const edges = state.graph?.edges ?? [];
     const readOnly = isReferenceMode();
-    const total = Math.max(1, Math.ceil(edges.length / pageSize));
+    const query = byId('edge-search').value.trim().toLowerCase();
+    const sort = byId('edge-sort').value;
+    const visible = edges.map((edge, index) => ({ edge, index })).filter(({edge}) =>
+        edge.from.toLowerCase().includes(query) || edge.to.toLowerCase().includes(query));
+    if (sort) visible.sort((a, b) => a.edge[sort].localeCompare(b.edge[sort], 'zh-CN'));
+    const connected = new Set(edges.flatMap(edge => [edge.from, edge.to]));
+    const isolated = (state.graph?.currencies.length ?? 0) - connected.size;
+    byId('edge-stats').textContent = `匹配 ${visible.length} / ${edges.length} 条 · 孤立币种 ${isolated} 个`;
+    const total = Math.max(1, Math.ceil(visible.length / pageSize));
+    state.page = Math.min(state.page, total - 1);
     const start = state.page * pageSize;
-    const rows = edges.slice(start, start + pageSize).map(({ from, to, rate }, pageIndex) => {
-        const index = start + pageIndex;
+    const rows = visible.slice(start, start + pageSize).map(({ edge: { from, to, rate }, index }) => {
         const row = document.createElement('tr');
         row.classList.toggle('is-cycle', state.cycle.includes(index));
         row.append(textElement('td', from), textElement('td', to), textElement('td', rate));
@@ -252,7 +265,7 @@ function renderEdges() {
     });
     if (rows.length === 0) {
         const row = document.createElement('tr');
-        const cell = textElement('td', readOnly ? '等待联网汇率。' : '当前草稿没有可显示的兑换边。');
+        const cell = textElement('td', query ? '没有匹配的兑换边。' : readOnly ? '等待联网汇率。' : '当前草稿没有可显示的兑换边。');
         cell.colSpan = 3 + Number(Boolean(state.weights)) + Number(!readOnly);
         row.append(cell);
         rows.push(row);
@@ -317,6 +330,24 @@ function applyRemoval(graph, message) {
     editorMessage(message);
 }
 
+// 浏览器负责结构预览，原生解析器复核 long double 数值范围。
+async function applyUserText(source) {
+    parseDraft(source);
+    const version = ++state.sourceRequest;
+    if (native) {
+        const response = await fetch('./api/parse', {
+            method: 'POST', headers: { 'Content-Type': 'text/plain; charset=utf-8' }, body: source,
+        });
+        if (version !== state.sourceRequest) return false;
+        const reply = await response.json();
+        if (version !== state.sourceRequest) return false;
+        if (reply.status !== 'Ok' && reply.status !== 'EngineUnavailable')
+            throw new Error(statusCopy[reply.status]?.[1] ?? '原生解析失败。');
+    }
+    changeDraft(source);
+    return true;
+}
+
 async function loadSample(sample) {
     const request = ++state.sourceRequest;
     if (sample === referenceMode && native) {
@@ -345,9 +376,16 @@ async function loadSample(sample) {
     }
 }
 
-function showAnalysis(reply) {
+function displayNumber(text) {
+    const value = Number(text);
+    if (!Number.isFinite(value) || (value === 0 && !/^0(?:\.0*)?$/.test(text))) return text;
+    return Number(value.toPrecision(12)).toString();
+}
+
+function showAnalysis(reply, dag, limit, fee) {
     if (!reply.hasCandidate) {
-        runResult('未检测到负环', '检测结果适用于当前图数据和浮点容差。');
+        if (dag) runResult('未找到达标路线', `在所选起点、最多 ${limit} 次兑换、每笔手续费 ${fee}% 的条件下，没有超过收益阈值的回程路线。`);
+        else runResult('未检测到负环', '检测结果适用于当前图数据和浮点容差。');
         return;
     }
     const names = state.graph?.currencies ?? [];
@@ -356,14 +394,26 @@ function showAnalysis(reply) {
     const path = [first, ...reply.steps.map(step => name(step.to))].join(' → ');
     const steps = document.createElement('ol');
     for (const { from, to, before, after, rate } of reply.steps) {
-        steps.append(textElement('li', `${before} ${name(from)} × ${rate} = ${after} ${name(to)}`));
+        steps.append(textElement('li', `${displayNumber(before)} ${name(from)} × ${displayNumber(rate)} = ${displayNumber(after)} ${name(to)}`));
     }
     const rate = textElement('p', reply.profitPercent
-        ? `收益率 ${reply.profitPercent}%`
+        ? `收益率 ${displayNumber(reply.profitPercent)}%`
         : `相对收益 ${reply.profitRate}`);
     const amount = textElement('p',
-        `最终金额 ${reply.finalAmount} ${first}，利润 ${reply.profit} ${first}。`);
-    runResult('发现已复核的盈利闭环', path, 'success', [rate, amount, steps]);
+        `最终金额 ${displayNumber(reply.finalAmount)} ${first}，利润 ${displayNumber(reply.profit)} ${first}。`);
+    const details = [rate, amount, steps];
+    if (dag) details.unshift(textElement('p', `从第 0 层到第 ${reply.steps.length} 层 · 最多 ${limit} 步 · 每笔手续费 ${fee}% · 下列汇率已扣费`));
+    if (dag) {
+        const layers = document.createElement('ol');
+        layers.className = 'layer-route';
+        [first, ...reply.steps.map(step => name(step.to))].forEach((currency, layer) => {
+            const item = document.createElement('li');
+            item.append(textElement('small', `第 ${layer} 层`), textElement('span', currency));
+            layers.append(item);
+        });
+        details.splice(1, 0, layers);
+    }
+    runResult(dag ? '限步内净收益率最高的路线' : '发现已复核的盈利闭环', dag ? `起点 ${first} · 共 ${reply.steps.length} 次兑换` : path, 'success', details);
     state.cycle = reply.edgeIds;
     view.setCycle(state.cycle);
     renderEdges();
@@ -379,15 +429,20 @@ async function runAction(action) {
         runResult('请先修正图草稿', '可点击解析 TXT，由 C++ 模块检查原始输入。', 'warning');
         return;
     }
+    const dag = action === 'dag';
+    const solving = dag || action === 'analyze';
+    const limit = byId('dag-steps').value || String(state.graph?.currencies.length || 1);
+    const fee = byId('dag-fee').value;
+    const start = state.graph?.currencies.indexOf(byId('dag-start').value) ?? -1;
     const amount = byId('amount').value.trim();
-    if (action === 'analyze' && !isPositiveDecimal(amount)) {
+    if (solving && !isPositiveDecimal(amount)) {
         runResult('初始金额应为正数', '可输入整数、小数或科学计数法。', 'warning');
         return;
     }
     const request = {};
     state.activeRequest = request;
     state.lastAction = action;
-    if (action === 'analyze') {
+    if (solving) {
         state.cycle = [];
         view.setCycle([]);
         renderEdges();
@@ -395,13 +450,13 @@ async function runAction(action) {
     refreshButtons();
     runResult('正在调用 C++ 模块', '请稍候。');
     try {
-        const query = action === 'analyze' ? `?amount=${encodeURIComponent(amount)}` : '';
+        const query = solving ? `?amount=${encodeURIComponent(amount)}` : '';
         const response = await fetch(`./api/${action}${query}`, {
             method: 'POST',
             headers: { 'Content-Type': 'text/plain; charset=utf-8' },
             body: action === 'parse'
                 ? (byId('draft-dirty').hidden ? state.source : byId('draft').value)
-                : serializeSnapshot(state.graph),
+                : (dag ? `${start} ${limit} ${fee}\n` : '') + serializeSnapshot(state.graph),
         });
         const reply = await response.json();
         if (state.activeRequest !== request) return;
@@ -411,8 +466,8 @@ async function runAction(action) {
         } else if (reply.status !== 'Ok') {
             const [title, copy] = statusCopy[reply.status] ?? statusCopy.EngineError;
             runResult(title, copy, 'warning');
-        } else if (action === 'analyze') {
-            showAnalysis(reply);
+        } else if (solving) {
+            showAnalysis(reply, dag, limit, fee);
         } else if (action === 'weights') {
             state.weights = reply.weights;
             renderEdges();
@@ -459,10 +514,13 @@ byId('focus-currency').addEventListener('change', event => focusCurrency(event.t
 byId('reference-refresh').addEventListener('click', () => void referenceFeed.refresh());
 byId('run-form').addEventListener('submit', event => {
     event.preventDefault();
-    void runAction('analyze');
+    void runAction(byId('solver').value);
 });
-byId('amount').addEventListener('input', () => {
-    if (state.lastAction !== 'analyze') return;
+byId('run-form').addEventListener('input', () => {
+    const dag = byId('solver').value === 'dag';
+    byId('dag-options').hidden = !dag;
+    for (const field of byId('dag-options').querySelectorAll('input, select')) field.disabled = !dag;
+    if (!['dag', 'analyze'].includes(state.lastAction)) return;
     state.lastAction = null;
     state.activeRequest = null;
     state.cycle = [];
@@ -474,6 +532,27 @@ byId('amount').addEventListener('input', () => {
 for (const action of ['parse', 'validate', 'weights']) {
     byId(action).addEventListener('click', () => void runAction(action));
 }
+for (const id of ['edge-search', 'edge-sort']) {
+    byId(id).addEventListener('input', () => { state.page = 0; renderEdges(); });
+}
+byId('rename-form').addEventListener('submit', event => {
+    event.preventDefault();
+    if (!requireAppliedDraft() || !state.graph) return;
+    const old = byId('rename-from').value;
+    const name = byId('rename-to').value.trim();
+    if (!name || /\s/u.test(name) || state.graph.currencies.includes(name)) {
+        editorMessage('请输入未使用且不含空白的新名称。', true);
+        return;
+    }
+    if (!state.graph.currencies.includes(old)) return;
+    const rename = value => value === old ? name : value;
+    try {
+        changeDraft(serializeDraft({ currencies: state.graph.currencies.map(rename),
+            edges: state.graph.edges.map(e => ({ ...e, from: rename(e.from), to: rename(e.to) })) }));
+        byId('rename-to').value = '';
+        editorMessage(`已将 ${old} 改名为 ${name}，关联汇率已同步。`);
+    } catch (error) { editorMessage(error.message, true); }
+});
 byId('previous').addEventListener('click', () => {
     state.page -= 1;
     renderEdges();
@@ -489,9 +568,9 @@ byId('draft').addEventListener('input', event => {
     clearParseResult();
 });
 
-byId('apply-draft').addEventListener('click', () => {
+byId('apply-draft').addEventListener('click', async () => {
     try {
-        changeDraft(byId('draft').value);
+        if (!await applyUserText(byId('draft').value)) return;
         editorMessage('图文本已应用到草稿。');
     } catch (error) {
         editorMessage(error.message, true);
@@ -533,7 +612,7 @@ byId('remove-currency-form').addEventListener('submit', event => {
     const removedCount = state.graph.edges.length - edges.length;
     applyRemoval({ currencies, edges }, `已删除 ${name} 及其关联的 ${removedCount} 条兑换边。`);
 });
-byId('rate-form').addEventListener('submit', event => {
+byId('rate-form').addEventListener('submit', async event => {
     event.preventDefault();
     if (!requireAppliedDraft()) return;
     const from = byId('from').value;
@@ -546,7 +625,7 @@ byId('rate-form').addEventListener('submit', event => {
     if (index >= 0) edges[index] = replacement;
     else edges.push(replacement);
     try {
-        changeDraft(serializeDraft({ ...state.graph, edges }));
+        if (!await applyUserText(serializeDraft({ ...state.graph, edges }))) return;
         byId('rate').value = '';
         editorMessage(`已设置 ${from} → ${to} 的汇率。`);
     } catch (error) {
@@ -565,7 +644,7 @@ byId('import-file').addEventListener('change', async event => {
         if (file.size > maxDraftBytes) throw new Error('草稿不能超过 2 MB。');
         const source = await file.text();
         if (request === state.sourceRequest) {
-            changeDraft(source);
+            if (!await applyUserText(source)) return;
             editorMessage(`已导入 ${file.name} 到草稿。`);
         }
     } catch (error) {

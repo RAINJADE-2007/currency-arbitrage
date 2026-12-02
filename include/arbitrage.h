@@ -6,8 +6,8 @@
 #include <unordered_map>
 #include <vector>
 
-// 原题的“有向无环图”与套汇闭环矛盾。本框架按允许有环的有向带权图设计。
-// 学生填写核心业务，主菜单已接线。C++11，全部文本使用 UTF-8。
+// 原始报价按币种存储；分层 DAG 用（兑换步数，币种编号）表示状态。
+// 命令行与网页共用核心业务接口。C++11，全部文本使用 UTF-8。
 constexpr int MAX_CURRENCIES = 100;
 constexpr int MAX_RATES = 10000;
 constexpr long double RELAX_EPS = 1e-12L;   // 距离松弛的绝对容差
@@ -68,7 +68,7 @@ struct ArbitrageReport {
 };
 
 // 公共约定：
-// - 每个TODO默认返回NotImplemented。所有输出参数仅在返回Ok时有效。
+// - 所有输出参数仅在返回 Ok 时更新。
 // - 图操作失败时保留原图；只读操作不得修改图；输出参数失败时保持原值。
 // - 币种名称非空且不含空白字符；名称区分大小写。index与currencies必须一致。
 // - 汇率必须有限且>0；只保存显式输入的方向，不自动添加倒数方向。
@@ -103,5 +103,11 @@ Status evaluateCycle(const ExchangeGraph& graph, const ExchangeCycle& cycle,
 Status parseGraph(std::istream& input, ExchangeGraph& graph);
 Status loadFromFile(ExchangeGraph& graph, const std::string& filename);
 Status saveToFile(const ExchangeGraph& graph, const std::string& filename);
+
+// start == -1 时枚举所有起点，feePercent 是每笔按兑换金额收取的手续费百分比。
+// 成功且无达标路线时 cycle 为空；steps 中的 rate 是扣费后的有效汇率。
+Status solveLayeredDag(const ExchangeGraph& graph, int start, int maxSteps,
+                       long double feePercent, long double amount,
+                       ExchangeCycle& cycle, ArbitrageReport& report);
 
 #endif

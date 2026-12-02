@@ -23,7 +23,7 @@ const files = new Map([
 for (const sample of ['network_demo', 'profitable', 'no_arbitrage', 'break_even', 'disconnected', 'near_threshold', 'invalid_rate']) {
     files.set(`/data/${sample}.txt`, [`data/${sample}.txt`, 'text/plain; charset=utf-8']);
 }
-const actions = new Set(['parse', 'validate', 'weights', 'analyze']);
+const actions = new Set(['parse', 'validate', 'weights', 'analyze', 'dag']);
 const inputLimit = 2 * 1024 * 1024;
 const getReferenceRates = createReferenceRates();
 
@@ -123,7 +123,8 @@ async function handle(request, response) {
         return;
     }
     const amount = url.searchParams.get('amount') ?? '1';
-    if (action === 'analyze' && /[\r\n]/u.test(amount)) {
+    const solving = action === 'analyze' || action === 'dag';
+    if (solving && /[\r\n]/u.test(amount)) {
         sendJson(response, 400, { status: 'InvalidInput', stage: 'amount' });
         return;
     }
@@ -132,7 +133,7 @@ async function handle(request, response) {
         sendJson(response, 503, { status: 'EngineUnavailable' });
         return;
     }
-    const input = action === 'analyze' ? `${amount}\n${graph}` : graph;
+    const input = solving ? `${amount}\n${graph}` : graph;
     sendJson(response, 200, await invokeEngine(engine, action, input));
 }
 

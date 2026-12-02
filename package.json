@@ -4,6 +4,7 @@
   "type": "module",
   "scripts": {
     "build": "node web/build.js",
+    "test": "node tests/dag.mjs",
     "start": "node web/server.js"
   },
   "engines": {

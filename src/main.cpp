@@ -5,7 +5,7 @@
 #include <sstream>
 #include <string>
 
-// 菜单和模块调用已连接。你们填写四个业务源文件中的11个TODO。
+// 命令行菜单与网页工作台共用同一套核心函数。
 namespace {
 
 bool readText(const std::string& prompt, std::string& value) {
@@ -161,7 +161,7 @@ bool runAnalysis(const ExchangeGraph& graph) {
 }
 
 void showMenu() {
-    std::cout << "\n===== 套汇程序 · 四人填写框架 =====\n"
+    std::cout << "\n===== 套汇检测程序 =====\n"
               << " 1. 添加币种\n"
               << " 2. 添加或修改单向汇率\n"
               << " 3. 整图人工输入\n"
@@ -172,6 +172,7 @@ void showMenu() {
               << " 8. 检测套汇并展示兑换方案\n"
               << " 9. 按名称查询币种编号\n"
               << "10. 检查图数据是否合法\n"
+              << "11. 分层 DAG 套汇求解（步数与手续费）\n"
               << " 0. 退出\n";
 }
 
@@ -180,8 +181,8 @@ void showMenu() {
 int main() {
     ExchangeGraph graph; // 唯一图对象。每次分析都即时计算，不保留过期结果。
     std::cout << std::setprecision(12)
-              << "这是可编译的程序大纲，核心业务请填写各文件中的TODO。\n"
-              << "模型：允许有环的有向带权图；题目中的无环表述需向教师核实。\n";
+              << "可手动录入汇率，或使用菜单 4 导入 data/profitable.txt 等样例。\n"
+              << "菜单 11 按兑换步数构造有向无环图，可指定起点并计算扣费收益。\n";
     while (true) {
         showMenu();
         int choice = 0;
@@ -251,8 +252,32 @@ int main() {
                 if (reportStatus(validateGraph(graph), "A4 validateGraph"))
                     std::cout << "图数据检查通过。\n";
                 break;
+            case 11: {
+                if (graph.currencies.empty()) {
+                    reportStatus(Status::EmptyGraph, "DAG");
+                    break;
+                }
+                std::string name;
+                int start = -1, steps = 0;
+                long double fee = 0, amount = 0;
+                if (!readText("起点币种（回车表示全部）：", name)) return 0;
+                if (!name.empty() && !reportStatus(findCurrency(graph, name, start), "查询起点")) break;
+                if (!readNumber("最多兑换次数（1—100）：", steps)
+                    || !readNumber("每笔手续费（%，例如 0.5）：", fee)
+                    || !readNumber("初始金额：", amount)) return 0;
+                ExchangeCycle cycle;
+                ArbitrageReport report;
+                if (reportStatus(solveLayeredDag(graph, start, steps, fee, amount, cycle, report), "DAG")) {
+                    if (cycle.edgeIds.empty()) std::cout << "在所选起点、步数和费率下，没有达到收益阈值的路线。\n";
+                    else {
+                        std::cout << "最优路线共 " << cycle.edgeIds.size() << " 步，逐步使用扣费后汇率。\n";
+                        showReport(graph, report);
+                    }
+                }
+                break;
+            }
             default:
-                std::cout << "没有这个菜单选项，请输入0到10。\n";
+                std::cout << "没有这个菜单选项，请输入0到11。\n";
                 break;
         }
     }

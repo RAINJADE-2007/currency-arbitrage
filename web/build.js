@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url';
 const project = new URL('../', import.meta.url);
 const compiler = process.env.CXX || 'g++';
 const suffix = process.platform === 'win32' ? '.exe' : '';
-const core = ['src/graph.cpp', 'src/detector.cpp', 'src/cycle.cpp', 'src/data_io.cpp'];
+const core = ['src/dag.cpp', 'src/graph.cpp', 'src/detector.cpp', 'src/cycle.cpp', 'src/data_io.cpp'];
 
 mkdirSync(new URL('build/', project), { recursive: true });
 

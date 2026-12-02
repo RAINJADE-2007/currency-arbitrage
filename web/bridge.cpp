@@ -135,13 +135,13 @@ int main(int argc, char** argv) {
     std::locale::global(std::locale::classic());
     std::cout << std::setprecision(std::numeric_limits<long double>::max_digits10);
     const std::string action = argc == 2 ? argv[1] : "";
-    if (action != "parse" && action != "validate" && action != "weights" && action != "analyze") {
+    if (action != "parse" && action != "validate" && action != "weights" && action != "analyze" && action != "dag") {
         showStatus(Status::InvalidInput, "request");
         return 0;
     }
 
     long double amount = 1.0L;
-    if (action == "analyze") {
+    if (action == "analyze" || action == "dag") {
         std::string amountLine;
         std::getline(std::cin, amountLine);
         std::istringstream parsed(amountLine);
@@ -152,6 +152,17 @@ int main(int argc, char** argv) {
         }
     }
 
+    int start = -1, maxSteps = 0;
+    long double fee = 0;
+    if (action == "dag") {
+        std::string line;
+        std::getline(std::cin, line);
+        std::istringstream options(line);
+        if (!(options >> start >> maxSteps >> fee) || !(options >> std::ws).eof()) {
+            showStatus(Status::InvalidInput, "DAG");
+            return 0;
+        }
+    }
     ExchangeGraph graph;
     if (action == "parse") {
         showStatus(parseGraph(std::cin, graph), "D1");
@@ -161,6 +172,13 @@ int main(int argc, char** argv) {
         showStatus(validateGraph(graph), "A4");
     } else if (action == "weights") {
         showWeights(graph);
+    } else if (action == "dag") {
+        ExchangeCycle cycle;
+        ArbitrageReport report;
+        const Status status = solveLayeredDag(graph, start, maxSteps, fee, amount, cycle, report);
+        if (status != Status::Ok) showStatus(status, "DAG");
+        else if (cycle.edgeIds.empty()) std::cout << "{\"status\":\"Ok\",\"hasCandidate\":false}\n";
+        else showReport(cycle, report);
     } else {
         analyze(graph, amount);
     }

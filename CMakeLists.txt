@@ -6,6 +6,7 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 
 add_library(arbitrage_core STATIC
+    src/dag.cpp
     src/graph.cpp
     src/detector.cpp
     src/cycle.cpp

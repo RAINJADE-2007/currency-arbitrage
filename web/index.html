@@ -102,12 +102,21 @@
         <div class="panel-head">
           <div>
             <h2 id="run-title">检测与收益</h2>
-            <p>C++ 模块联调</p>
+            <p>按起点、兑换次数与手续费计算收益</p>
           </div>
         </div>
         <div class="run-body">
           <div class="run-inputs">
             <form id="run-form">
+              <label for="solver">求解方法</label>
+              <select id="solver"><option value="dag">分层 DAG · 限步最优路线</option><option value="analyze">Bellman–Ford · 全图负环</option></select>
+              <div id="dag-options">
+                <label for="dag-start">起点币种</label><select id="dag-start"></select>
+                <div class="dag-pair">
+                  <label>最多兑换次数<input id="dag-steps" type="number" min="1" max="100" step="1" placeholder="默认币种数"></label>
+                  <label>每笔手续费（%）<input id="dag-fee" type="number" min="0" max="99.99999999999999" step="any" value="0" required></label>
+                </div>
+              </div>
               <label for="amount">初始金额</label>
               <input id="amount" name="amount" inputmode="decimal" value="1" required>
               <p class="field-note">以检测到的闭环起点币种计价。</p>
@@ -122,7 +131,7 @@
           <div>
             <div class="run-result" id="run-result" role="status" aria-live="polite">
               <strong>等待检测</strong>
-              <p>填好对应 C++ 模块后即可在此查看实际结果。</p>
+              <p>选择样例或编辑报价后，点击运行检测。</p>
             </div>
             <aside class="sample-note" id="sample-note" hidden>
               <span id="sample-note-title">示例预期</span>
@@ -167,6 +176,10 @@
         <button id="remove-currency-button" type="submit">删除币种</button>
         <span id="remove-currency-note">关联兑换边会一并删除。</span>
       </form>
+      <form id="rename-form" class="currency-tools">
+        <label for="rename-from">币种改名</label><select id="rename-from" required></select>
+        <input id="rename-to" required aria-label="新币种名称" placeholder="新名称"><button>保存名称</button>
+      </form>
       <details class="draft-details">
         <summary>查看或编辑图文本</summary>
         <label for="draft">首行是币种数和兑换边数，然后列出币种名，最后每行填写起点、终点和汇率。</label>
@@ -191,6 +204,11 @@
           <span id="page-count">1 / 1</span>
           <button id="next" type="button" aria-label="下一页">›</button>
         </div>
+      </div>
+      <div class="edge-tools">
+        <label>查询币种<input id="edge-search" type="search" placeholder="输入起点或终点名称"></label>
+        <label>排序<select id="edge-sort"><option value="">录入顺序</option><option value="from">起点名称升序</option><option value="to">终点名称升序</option></select></label>
+        <span id="edge-stats" role="status"></span>
       </div>
       <div class="table-scroll">
         <table>

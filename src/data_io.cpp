@@ -1,46 +1,184 @@
 #include "arbitrage.h"
 
-// 第4人：整图文本解析与文件输入输出。
-// 格式：n m，随后 n 个币种名，随后 m 条“起点名称 终点名称 汇率”。
-// 全部内容以空白分隔、使用 UTF-8，不包含注释；只允许结尾额外空白。
-// 以下均为占位函数；整图或文件操作失败时不得损坏原图、原文件。
+#include <atomic>
+#include <cerrno>
+#include <cmath>
+#include <cstdio>
+#include <fstream>
+#include <iomanip>
+#include <limits>
+#include <locale>
+#include <sstream>
+#include <utility>
+
+#ifdef _WIN32
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#else
+#include <unistd.h>
+#endif
+
+namespace {
+Status readError(const std::istream& input) {
+    return input.bad() ? Status::FileError : Status::InvalidInput;
+}
+
+Status readCount(std::istream& input, int limit, int& count) {
+    std::string token;
+    if (!(input >> token)) return readError(input);
+    std::size_t pos = token[0] == '+' ? 1 : 0;
+    if (pos == token.size()) return Status::InvalidInput;
+    count = 0;
+    for (; pos < token.size(); ++pos) {
+        const char ch = token[pos];
+        if (ch < '0' || ch > '9') return Status::InvalidInput;
+        // 饱和到 limit + 1，任意长度的计数字段均不会溢出。
+        if (count <= limit) count = count * 10 + (ch - '0');
+    }
+    return count > limit ? Status::CapacityExceeded : Status::Ok;
+}
+
+#ifdef _WIN32
+using FilePath = std::wstring;
+FilePath nativePath(const std::string& path) {
+    const int size = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, path.c_str(), -1, nullptr, 0);
+    if (!size) return {};
+    FilePath wide(size, L'\0');
+    MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, path.c_str(), -1, &wide[0], size);
+    wide.pop_back();
+    return wide;
+}
+#else
+using FilePath = std::string;
+FilePath nativePath(const std::string& path) { return path; }
+#endif
+
+// 独占创建同目录临时文件；并发保存时不会覆盖其他写入者的临时文件。
+struct PendingFile {
+    FilePath path;
+    std::FILE* file = nullptr;
+    bool owned = false;
+
+    bool create(const std::string& target) {
+        static std::atomic<unsigned long> sequence{0};
+#ifdef _WIN32
+        const auto pid = GetCurrentProcessId();
+#else
+        const auto pid = getpid();
+#endif
+        do {
+            path = nativePath(target + ".tmp." + std::to_string(pid) + "." + std::to_string(sequence++));
+#ifdef _WIN32
+            file = _wfopen(path.c_str(), L"wbx");
+#else
+            file = std::fopen(path.c_str(), "wbx");
+#endif
+        } while (!file && errno == EEXIST);
+        owned = file != nullptr;
+        return owned;
+    }
+
+    bool close() {
+        const bool ok = std::fclose(file) == 0;
+        file = nullptr;
+        return ok;
+    }
+
+    bool replace(const FilePath& target) {
+#ifdef _WIN32
+        if (!MoveFileExW(path.c_str(), target.c_str(), MOVEFILE_REPLACE_EXISTING)) return false;
+#else
+        if (std::rename(path.c_str(), target.c_str()) != 0) return false;
+#endif
+        owned = false;
+        return true;
+    }
+
+    ~PendingFile() {
+        if (file) std::fclose(file);
+        if (!owned) return;
+#ifdef _WIN32
+        _wremove(path.c_str());
+#else
+        std::remove(path.c_str());
+#endif
+    }
+};
+}
 
 Status parseGraph(std::istream& input, ExchangeGraph& graph) {
-    // TODO D1：完整解析一张图，全部校验成功后替换当前 graph。
-    // 输入：文本输入流和待替换图；严格校验 n、m、实际字段数量、名称、端点和有限正汇率。
-    // 成功：已读取全部声明内容且没有尾部多余 token，整图通过 A4 校验后返回 Ok。
-    // 失败：格式、计数或字段非法返回 InvalidInput；币种重名返回 DuplicateCurrency；
-    //       重复 (from,to) 返回 DuplicateRate；引用未知币种返回 NotFound；
-    //       超容量返回 CapacityExceeded；底层输入流读取故障返回 FileError。
-    // 边界：0 0 是合法空图；负计数非法；不能跳过错误行或将整图重复边当作更新。
-    //       失败时保留原图，不能先清空或保留部分导入结果；尾部空白允许，额外数据不允许。
-    (void)input;
-    (void)graph;
-    return Status::NotImplemented;
+    ExchangeGraph next;
+    int n, m;
+    Status status = readCount(input, MAX_CURRENCIES, n);
+    if (status != Status::Ok) return status;
+    status = readCount(input, MAX_RATES, m);
+    if (status != Status::Ok) return status;
+    for (int i = 0; i < n; ++i) {
+        std::string name;
+        if (!(input >> name)) return readError(input);
+        status = addCurrency(next, name);
+        if (status != Status::Ok) return status;
+    }
+    next.edges.reserve(m);
+    for (int i = 0; i < m; ++i) {
+        std::string from, to, token;
+        if (!(input >> from >> to >> token)) return readError(input);
+        ExchangeEdge edge;
+        std::istringstream number(token);
+        number.imbue(std::locale::classic());
+        if (!(number >> edge.rate) || !number.eof() || !std::isfinite(edge.rate) || edge.rate <= 0)
+            return Status::InvalidInput;
+        status = findCurrency(next, from, edge.from);
+        if (status != Status::Ok) return status;
+        status = findCurrency(next, to, edge.to);
+        if (status != Status::Ok) return status;
+        next.edges.push_back(edge);
+    }
+    std::string extra;
+    if (input >> extra) return Status::InvalidInput;
+    if (input.bad() || !input.eof()) return Status::FileError;
+    status = validateGraph(next);
+    if (status == Status::Ok) graph = std::move(next);
+    return status;
 }
 
 Status loadFromFile(ExchangeGraph& graph, const std::string& filename) {
-    // TODO D2：打开文件，并调用 D1 复用整图解析规则。
-    // 输入：目标图和文件名；不可另写一套与人工输入不同的图格式。
-    // 成功：D1 完整导入成功后返回 Ok。
-    // 失败：空文件名返回 InvalidInput；打开或底层读取失败返回 FileError；
-    //       D1 返回的格式、重复和容量等错误应原样传递。
-    // 边界：不存在的文件不是合法空图；任何失败都保留原 graph。
-    (void)graph;
-    (void)filename;
-    return Status::NotImplemented;
+    if (filename.empty() || filename.find('\0') != std::string::npos) return Status::InvalidInput;
+    std::ifstream input(nativePath(filename).c_str(), std::ios::binary);
+    if (!input) return Status::FileError;
+    return parseGraph(input, graph);
 }
 
 Status saveToFile(const ExchangeGraph& graph, const std::string& filename) {
-    // TODO D3：按 D1 的格式完整保存当前图，币种和边使用原有顺序。
-    // 输入：只读图、目标文件名；先按 A4 校验图。
-    // 目标：汇率使用 numeric_limits<long double>::max_digits10 精度保存，避免往返精度丢失。
-    //       在目标同目录写临时文件，完整写入、关闭并验证成功后再替换目标文件。
-    // 成功：新文件已完整写入且替换成功，返回 Ok；空图保存为合法的 0 0。
-    // 失败：空文件名返回 InvalidInput；传递图校验错误；文件创建、写入、关闭、验证
-    //       或替换失败返回 FileError，必须保留原文件并清理本次临时文件。
-    // 边界：不能通过提前删除旧文件来替换，也不能写到一半就报告成功；不修改 graph。
-    (void)graph;
-    (void)filename;
-    return Status::NotImplemented;
+    if (filename.empty() || filename.find('\0') != std::string::npos) return Status::InvalidInput;
+    const Status status = validateGraph(graph);
+    if (status != Status::Ok) return status;
+    std::ostringstream out;
+    out.imbue(std::locale::classic());
+    out << graph.currencies.size() << ' ' << graph.edges.size() << '\n'
+        << std::setprecision(std::numeric_limits<long double>::max_digits10);
+    for (const auto& name : graph.currencies) out << name << '\n';
+    for (const auto& edge : graph.edges)
+        out << graph.currencies[edge.from] << ' ' << graph.currencies[edge.to] << ' ' << edge.rate << '\n';
+    if (!out) return Status::FileError;
+
+    const std::string bytes = out.str();
+    PendingFile pending;
+    if (!pending.create(filename)) return Status::FileError;
+    if (std::fwrite(bytes.data(), 1, bytes.size(), pending.file) != bytes.size() || !pending.close())
+        return Status::FileError;
+    // 关闭后逐块比对，确认文件完整，再原子替换目标。
+    std::ifstream check(pending.path.c_str(), std::ios::binary);
+    char buffer[4096];
+    std::size_t offset = 0;
+    while (check.read(buffer, sizeof buffer) || check.gcount() > 0) {
+        const auto size = static_cast<std::size_t>(check.gcount());
+        if (bytes.compare(offset, size, buffer, size) != 0) return Status::FileError;
+        offset += size;
+    }
+    if (check.bad() || !check.eof() || offset != bytes.size()) return Status::FileError;
+    check.close();
+    return pending.replace(nativePath(filename)) ? Status::Ok : Status::FileError;
 }
