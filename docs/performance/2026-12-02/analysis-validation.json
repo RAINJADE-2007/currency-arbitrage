@@ -1,0 +1,15 @@
+{
+  "raw_rows": 2250,
+  "summary_rows": 150,
+  "checks": [
+    "raw SHA-256",
+    "all expected classifications",
+    "positive timings",
+    "batch bounds",
+    "3 seeds x 5 batches per summary",
+    "independent summary recomputation"
+  ],
+  "all_passed": true,
+  "analyzer_sha256": "a2f026e0c087819775254ffa72bda7fa594a15f1b64ed98d2905c14c320ee016",
+  "matplotlib": "3.10.0"
+}

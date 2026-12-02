@@ -19,6 +19,11 @@ add_executable(arbitrage_web web/bridge.cpp)
 target_link_libraries(arbitrage PRIVATE arbitrage_core)
 target_link_libraries(arbitrage_web PRIVATE arbitrage_core)
 
+if(MINGW)
+    target_link_options(arbitrage PRIVATE -static)
+    target_link_options(arbitrage_web PRIVATE -static)
+endif()
+
 foreach(target arbitrage_core arbitrage arbitrage_web)
     if(MSVC)
         target_compile_options(${target} PRIVATE /W4 /utf-8)

@@ -1,0 +1,6 @@
+
+> test
+> node tests/dag.mjs && node tests/runtime.mjs
+
+DAG tests passed: enumeration, recovered paths, fees, limits and invalid inputs.
+Runtime tests passed: CLI, bridge and HTTP solving without MinGW PATH, from an unrelated working directory.

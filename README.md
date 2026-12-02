@@ -4,7 +4,7 @@
 
 ## 网页工作台
 
-在仓库根目录运行以下两条命令。需要 Node.js 18+ 和可在当前终端执行的 `g++`。Windows 可使用 MinGW-w64，将对应的 `bin` 加入当前终端的 PATH。
+在仓库根目录运行以下两条命令。需要 Node.js 18+；构建时还需要 GCC / MinGW-w64。构建脚本优先使用 `CXX` 指定的编译器，否则检查 PATH 中的 `g++`，Windows 下还会查找项目所在盘和 C 盘的 `msys64/ucrt64`、`msys64/mingw64`、`MinGW` 安装目录。其他位置可在 PowerShell 中设置 `$env:CXX = '实际路径\bin\g++.exe'` 后构建。
 
 ```sh
 npm run build
@@ -12,6 +12,8 @@ npm start
 ```
 
 打开 [http://127.0.0.1:4173](http://127.0.0.1:4173)。项目没有 npm 依赖，构建会同时生成控制台程序 `build/arbitrage` 和网页适配程序 `build/arbitrage_web`，Windows 文件后缀为 `.exe`。有 CMake 的环境也可运行 `cmake -S . -B build` 和 `cmake --build build --config Release`，再运行 `npm start`。
+
+Windows 的 npm 构建和 MinGW CMake 构建使用 `-static` 链接 GCC、C++ 和线程运行库。构建完成后，运行程序或启动网页服务无需将 MinGW 加入 PATH；网页服务仍需要 Node.js。旧构建若出现 `EngineError` 或退出码 `0xC0000135`，请重新运行 `npm run build`。执行 `npm test` 会同时检查 DAG 正确性，以及在不含 MinGW 的 PATH、不同工作目录下启动控制台、网页适配程序和 HTTP 求解接口。
 
 首次打开会展示含 19 个币种、43 条单向兑换边的大网合成样例。点击币种或用下拉框聚焦，可查看高亮的转入、转出连接和汇率标签。用鼠标拖动币种或图面可调整视图，使用缩放按钮或按住 Ctrl（macOS 为 ⌘）滚动可缩放，“适配画布”恢复初始布局。题目中的 USD、GBP、FRF 盈利示例和其余五组原始样例可从下拉框切换。
 
@@ -57,7 +59,20 @@ D[k,v] = max { D[k−1,u] + ln(q(u,v)) | 有报价 u → v }
 
 `D[k,v]` 表示从 s 出发恰好兑换 k 次、到达 v 的最大对数增益。按最后一条边分类即得递推式；同一状态保留收益最高的前缀即可。比较第 1 至 K 层所有返回 s 的状态，取超过 `log1p(PROFIT_EPS)` 的最大值。二维 `vector` 记录前驱报价编号，用于逆推路线；两行滚动数组保存得分。逐笔复核路径并输出扣费后金额。选择“全部币种”时逐个枚举起点，按相对净收益率比较。
 
-网页留空步数时使用币种数 n。精确算术下，只要存在乘积大于 1 的闭合路线，其中就有长度至多 n 的盈利简单环，所以枚举全部起点、K=n 足以覆盖这样的简单环。实际程序另设 1e-10 的相对收益阈值。手动设 K 可研究有限交易次数内的最优收益，允许重复经过同一币种；结论只适用于当前起点范围、报价、步数及固定比例费率。单起点动态规划耗时 O(K(n+m))，全部起点耗时 O(nK(n+m))，额外空间 O(Kn+m)。
+网页留空步数时使用币种数 n。精确算术下，只要存在乘积大于 1 的闭合路线，其中就有长度至多 n 的盈利简单环，所以枚举全部起点、K=n 足以覆盖这样的简单环。实际程序另设 1e-10 的相对收益阈值。手动设 K 可研究有限交易次数内的最优收益，允许重复经过同一币种；结论只适用于当前起点范围、报价、步数及固定比例费率。单起点动态规划主循环耗时 O(K(n+m))，全部起点主循环耗时 O(nK(n+m))，额外空间 O(Kn+m)。当前完整接口还包含使用 `std::set` 查重的图校验：平均时间分别为 O(n+m log(m+1)+K(n+m)) 和 O(n+m log(m+1)+nK(n+m))，按币种名称长度有界及哈希查找平均常数分析。
+
+### 性能实验与报告
+
+已保存 [2026-12-02 性能实验与复杂度分析](docs/performance/2026-12-02/REPORT.md)，包含 2250 行原始计时、150 行配置汇总、编译环境与源码哈希，以及规模、步数、边密度三组 PNG/SVG 图。计时使用 `-O2` 编译的 C++ 公开接口，包含校验、恢复和收益复核，不包含网页与进程启动；报告明确区分 DAG 限步最优求解和 Bellman–Ford 找一条盈利闭环的目标。
+
+在项目根目录用下列命令重新采集到新的空目录（需要 Python 和 Matplotlib，构建需要 GCC）：
+
+```sh
+python benchmarks/run.py --output docs/performance/new-run
+python benchmarks/analyze.py docs/performance/new-run
+```
+
+空间复杂度是代码推导，报告中的前驱表字节数是容量估算；本轮没有把估算冒充峰值内存实测。已有实验目录不会被脚本覆盖。
 
 ### 图片要求与操作入口
 
@@ -286,7 +301,7 @@ g++ -std=c++11 -Wall -Wextra -Wpedantic -Iinclude src/main.cpp src/dag.cpp src/g
 Windows / MinGW：
 
 ```bat
-g++ -std=c++11 -Wall -Wextra -Wpedantic -Iinclude src/main.cpp src/dag.cpp src/graph.cpp src/detector.cpp src/cycle.cpp src/data_io.cpp -o arbitrage.exe
+g++ -std=c++11 -Wall -Wextra -Wpedantic -static -Iinclude src/main.cpp src/dag.cpp src/graph.cpp src/detector.cpp src/cycle.cpp src/data_io.cpp -o arbitrage.exe
 arbitrage.exe
 ```
 

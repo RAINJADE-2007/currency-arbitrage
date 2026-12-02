@@ -1,0 +1,3 @@
+# Preserve archived evidence bytes so recorded SHA-256 values survive checkout.
+docs/acceptance/** -text -whitespace
+docs/performance/** -text -whitespace

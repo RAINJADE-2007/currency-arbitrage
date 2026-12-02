@@ -1,0 +1,14 @@
+验收日期：2026-12-02，Asia/Shanghai
+Node: v24.14.1
+Git基线: d042a98779e71031ad374c14d365bb02638bc03d
+OS: Microsoft Windows NT 10.0.26300.0
+
+Algorithm : SHA256
+Hash      : 82CD7D8311D822ECDCDD4C77D073E109AEB9681CFE1F94C58877CC76E8D36D85
+Path      : D:\数据结构挑战课题\arbitrage_scaffold\docs\acceptance\2026-12-02\exported-graph.txt
+
+Algorithm : SHA256
+Hash      : DE8C857EFBA09A249E3A8F16783740F83443899A86EAEFE631BCAC643B7613ED
+Path      : D:\数据结构挑战课题\arbitrage_scaffold\docs\acceptance\2026-12-02\overflow-rate.txt
+
+

@@ -1,0 +1,174 @@
+{
+  "date": "2026-12-02",
+  "timezone": "Asia/Shanghai",
+  "baseCommit": "d042a98",
+  "workingTreeChanges": true,
+  "total": 18,
+  "passedAfterFix": 18,
+  "initialDefects": 1,
+  "results": [
+    {
+      "id": "UI-01",
+      "name": "文件导入",
+      "steps": "导入 data/profitable.txt",
+      "expected": "3 个币种、3 条边",
+      "actual": "3 个币种、3 条边",
+      "status": "PASS",
+      "method": "浏览器实际操作、DOM状态与可见结果检查"
+    },
+    {
+      "id": "UI-02",
+      "name": "原始检测",
+      "steps": "DAG，USD，3步，0%手续费，100本金",
+      "expected": "106.4 USD，6.4%收益",
+      "actual": "USD→GBP→FRF→USD；100→70→665→106.4",
+      "status": "PASS",
+      "method": "浏览器实际操作、DOM状态与可见结果检查"
+    },
+    {
+      "id": "UI-03",
+      "name": "新增币种",
+      "steps": "添加 JPY",
+      "expected": "4币种3边，1个孤立币种",
+      "actual": "4币种3边，孤立币种1个",
+      "status": "PASS",
+      "method": "浏览器实际操作、DOM状态与可见结果检查"
+    },
+    {
+      "id": "UI-04",
+      "name": "币种改名",
+      "steps": "FRF 改名 FRANC",
+      "expected": "两条关联边端点同步",
+      "actual": "GBP→FRANC、FRANC→USD；表格无FRF",
+      "status": "PASS",
+      "method": "浏览器实际操作、DOM状态与可见结果检查"
+    },
+    {
+      "id": "UI-05",
+      "name": "修改汇率与重算",
+      "steps": "FRANC→USD 从0.16改为0.17，再运行DAG",
+      "expected": "清除旧结果，得到113.05 USD",
+      "actual": "100→70→665→113.05，13.05%",
+      "status": "PASS",
+      "method": "浏览器实际操作、DOM状态与可见结果检查"
+    },
+    {
+      "id": "UI-06",
+      "name": "导出往返",
+      "steps": "点击下载草稿；清空；文件选择器导入实际下载文件；检测",
+      "expected": "结构、汇率、收益保持一致",
+      "actual": "4币种3边；FRANC→USD=0.17；113.05 USD",
+      "status": "PASS",
+      "method": "浏览器实际操作、DOM状态与可见结果检查"
+    },
+    {
+      "id": "UI-07",
+      "name": "步数限制",
+      "steps": "USD起点，最多2次，0%手续费",
+      "expected": "不报告盈利回程",
+      "actual": "未找到达标路线",
+      "status": "PASS",
+      "method": "浏览器实际操作、DOM状态与可见结果检查"
+    },
+    {
+      "id": "UI-08",
+      "name": "手续费",
+      "steps": "USD起点，3步，每笔5%手续费",
+      "expected": "不报告盈利回程",
+      "actual": "未找到达标路线",
+      "status": "PASS",
+      "method": "浏览器实际操作、DOM状态与可见结果检查"
+    },
+    {
+      "id": "UI-09",
+      "name": "对照算法",
+      "steps": "切换Bellman–Ford，金额100",
+      "expected": "恢复闭环并复核13.05%收益",
+      "actual": "FRANC→USD→GBP→FRANC；最终113.05 FRANC",
+      "status": "PASS",
+      "method": "浏览器实际操作、DOM状态与可见结果检查"
+    },
+    {
+      "id": "UI-10",
+      "name": "非法文件",
+      "steps": "导入data/invalid_rate.txt（0汇率）",
+      "expected": "拒绝并保留当前图",
+      "actual": "提示汇率必须填写为正数；仍为4币种3边",
+      "status": "PASS",
+      "method": "浏览器实际操作、DOM状态与可见结果检查"
+    },
+    {
+      "id": "UI-11",
+      "name": "删除关键边",
+      "steps": "删除GBP→FRANC后运行Bellman–Ford",
+      "expected": "闭环消失，不报告套汇",
+      "actual": "4币种2边；未检测到负环",
+      "status": "PASS",
+      "method": "浏览器实际操作、DOM状态与可见结果检查"
+    },
+    {
+      "id": "UI-12",
+      "name": "删除撤销与级联",
+      "steps": "撤销删边；删GBP；再次撤销",
+      "expected": "恢复3边；删GBP移除2条关联边；最终恢复",
+      "actual": "依次4币种3边、3币种1边、4币种3边",
+      "status": "PASS",
+      "method": "浏览器实际操作、DOM状态与可见结果检查"
+    },
+    {
+      "id": "UI-13",
+      "name": "刷新恢复",
+      "steps": "刷新非空自定义草稿",
+      "expected": "保留币种和汇率",
+      "actual": "恢复USD、GBP、FRANC、JPY及3条报价",
+      "status": "PASS",
+      "method": "浏览器实际操作、DOM状态与可见结果检查"
+    },
+    {
+      "id": "UI-14",
+      "name": "查询排序",
+      "steps": "查询FRANC；清空查询；按起点升序",
+      "expected": "2条匹配；FRANC、GBP、USD顺序",
+      "actual": "匹配2/3；起点依次FRANC、GBP、USD",
+      "status": "PASS",
+      "method": "浏览器实际操作、DOM状态与可见结果检查"
+    },
+    {
+      "id": "UI-15",
+      "name": "非法文本和下载保护",
+      "steps": "未知端点XXX的文本应用；点击下载；撤销文本修改",
+      "expected": "拒绝；原图不变；阻止下载未应用文本；可撤销",
+      "actual": "提示尚未声明币种；请先应用图文本；原图4币种3边",
+      "status": "PASS",
+      "method": "浏览器实际操作、DOM状态与可见结果检查"
+    },
+    {
+      "id": "UI-16",
+      "name": "极端数值表单",
+      "steps": "USD→GBP填写1e999999",
+      "expected": "C++拒绝并保留原图",
+      "actual": "提示请检查数值、字段和图数据格式；再次检测仍113.05 USD",
+      "status": "PASS",
+      "method": "浏览器实际操作、DOM状态与可见结果检查"
+    },
+    {
+      "id": "UI-17",
+      "name": "极端数值文件",
+      "steps": "导入overflow-rate.txt",
+      "expected": "C++拒绝；展示错误；保留原图",
+      "actual": "修复后提示请检查数值、字段和图数据格式；原图4币种3边",
+      "status": "PASS_AFTER_FIX",
+      "method": "浏览器实际操作、DOM状态与可见结果检查"
+    },
+    {
+      "id": "UI-18",
+      "name": "空草稿启动",
+      "steps": "清空草稿后刷新",
+      "expected": "保留空草稿但启动展示大网示例",
+      "actual": "大网示例19币种43边",
+      "status": "PASS",
+      "method": "浏览器实际操作、DOM状态与可见结果检查"
+    }
+  ]
+}
+

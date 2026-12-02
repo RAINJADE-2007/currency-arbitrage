@@ -130,6 +130,35 @@ function place(nodes, neighbors, area, radius, target) {
         return;
     }
 
+    // Large networks read as several local neighborhoods instead of one dense knot.
+    // Pick connection hubs, then attach each other node to its strongest neighborhood.
+    if (nodes.length >= 12) {
+        const hubs = [...nodes].sort((a, b) => neighbors[b].size - neighbors[a].size || a - b).slice(0, 3);
+        const groups = hubs.map(hub => [hub]);
+        for (const node of nodes.filter(node => !hubs.includes(node))) {
+            const scores = hubs.map(hub => (neighbors[node].has(hub) ? 4 : 0)
+                + [...neighbors[node]].filter(other => neighbors[hub].has(other)).length);
+            const best = scores.indexOf(Math.max(...scores));
+            groups[best].push(node);
+        }
+        const horizontal = width >= height;
+        groups.forEach((group, column) => {
+            const cell = horizontal
+                ? { x: x + width * column / 3, y, width: width / 3, height }
+                : { x, y: y + height * column / 3, width, height: height / 3 };
+            const cx = cell.x + cell.width / 2;
+            const cy = cell.y + cell.height / 2;
+            target[group[0]] = { x: cx, y: cy };
+            group.slice(1).forEach((node, index) => {
+                const angle = -Math.PI / 2 + index * Math.PI * 2 / (group.length - 1);
+                target[node] = { x: cx + Math.cos(angle) * cell.width * .37,
+                    y: cy + Math.sin(angle) * cell.height * .37 };
+            });
+        });
+        separate(target, nodes, area, radius * 2 + 14);
+        return;
+    }
+
     const aspect = Math.pow(clamp(width / Math.max(1, height), .4, 2.7), .28);
     const positions = spread(nodes, neighbors, aspect);
     const xs = positions.map(point => point.x);

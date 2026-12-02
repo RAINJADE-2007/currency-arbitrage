@@ -331,9 +331,9 @@ function applyRemoval(graph, message) {
 }
 
 // 浏览器负责结构预览，原生解析器复核 long double 数值范围。
-async function applyUserText(source) {
+async function applyUserText(source, requestVersion = null) {
     parseDraft(source);
-    const version = ++state.sourceRequest;
+    const version = requestVersion ?? ++state.sourceRequest;
     if (native) {
         const response = await fetch('./api/parse', {
             method: 'POST', headers: { 'Content-Type': 'text/plain; charset=utf-8' }, body: source,
@@ -644,7 +644,7 @@ byId('import-file').addEventListener('change', async event => {
         if (file.size > maxDraftBytes) throw new Error('草稿不能超过 2 MB。');
         const source = await file.text();
         if (request === state.sourceRequest) {
-            if (!await applyUserText(source)) return;
+            if (!await applyUserText(source, request)) return;
             editorMessage(`已导入 ${file.name} 到草稿。`);
         }
     } catch (error) {
@@ -672,7 +672,15 @@ byId('reference-option').disabled = !native;
 let savedDraft = null;
 try {
     savedDraft = localStorage.getItem(draftKey);
-    if (savedDraft !== null) changeDraft(savedDraft);
+    if (savedDraft !== null) {
+        if (parseDraft(savedDraft).currencies.length > 0) {
+            changeDraft(savedDraft);
+        } else {
+            // Keep an intentionally empty draft available without opening a blank network.
+            state.customSource = savedDraft;
+            savedDraft = null;
+        }
+    }
 } catch {
     savedDraft = null;
 }

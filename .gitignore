@@ -1,4 +1,5 @@
 /build/
+/benchmarks/__pycache__/
 /out/
 /arbitrage
 *.exe

@@ -149,9 +149,10 @@ export function createGraphView(canvas, empty, onFocus = () => {}) {
         const profitableLinks = [];
         const changedLinks = [];
         const baseLabels = [];
-        const showBaseRates = !focused && (links.length <= 12 || (links.length <= 50 && scale > 1.65));
+        const active = focused || graph.currencies[hovered] || '';
+        const showBaseRates = !active && (links.length <= 12 || (links.length <= 50 && scale > 1.65));
         links.forEach((link, index) => {
-            const followsFocus = link.from === focused || link.to === focused;
+            const followsFocus = link.from === active || link.to === active;
             if (followsFocus) {
                 relatedNodes.add(link.fromIndex);
                 relatedNodes.add(link.toIndex);
@@ -166,18 +167,18 @@ export function createGraphView(canvas, empty, onFocus = () => {}) {
             } else if (followsFocus) {
                 focusedLinks.push(link);
             } else {
-                context.globalAlpha = focused ? .13 : links.length > 150 ? .23 : links.length > 12 ? .57 : .91;
+                context.globalAlpha = active || cycle.size ? .08 : links.length > 150 ? .16 : links.length > 12 ? .32 : .8;
                 const label = drawLink(link, colors.edge, false, showBaseRates);
                 if (label) baseLabels.push(label);
             }
         });
         context.globalAlpha = 1;
         const focusLabels = focusedLinks.map((link, index) =>
-            drawLink(link, link.from === focused ? colors.outgoing : colors.incoming, true, index < 16));
+            drawLink(link, link.from === active ? colors.outgoing : colors.incoming, true, index < 16));
         const profitLabels = profitableLinks.map((link, index) => drawLink(link, colors.profit, true, index < 16));
         const changeLabels = changedLinks.map(({ link, direction }) =>
             drawLink(link, direction > 0 ? colors.rateUp : colors.rateDown, true, true, direction));
-        const occupied = [];
+        const occupied = points.map((point, index) => ({ ...point, half: radii[index] + 8 }));
         for (const label of [...changeLabels, ...profitLabels, ...focusLabels, ...baseLabels]) {
             if (label) drawRate(context, ...label, occupied);
         }
@@ -185,15 +186,15 @@ export function createGraphView(canvas, empty, onFocus = () => {}) {
         graph.currencies.forEach((name, index) => {
             const { x, y } = points[index];
             const radius = radii[index];
-            const selected = name === focused;
+            const selected = name === active;
             const related = relatedNodes.has(index);
             const profitable = profitableNodes.has(index);
             const hub = degree[index] >= 7;
-            context.globalAlpha = focused && !selected && !related && !profitable ? .34 : 1;
+            context.globalAlpha = active && !selected && !related && !profitable ? .34 : 1;
             context.strokeStyle = profitable ? colors.profit : selected || index === hovered ? '#ccffff' : colors.border;
             context.fillStyle = selected ? '#236170' : hub ? '#194c65' : colors.node;
             context.lineWidth = selected || profitable ? 2.7 : 1.35;
-            if (selected || index === hovered || (hub && !focused)) {
+            if (selected || index === hovered) {
                 context.shadowColor = '#6ae5df7c';
                 context.shadowBlur = selected ? 23 : 12;
             }
