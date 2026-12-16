@@ -4,9 +4,36 @@
 #include <iostream>
 #include <sstream>
 #include <string>
+#ifdef _WIN32
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#endif
 
 // 命令行菜单与网页工作台共用同一套核心函数。
 namespace {
+#ifdef _WIN32
+// 只在连接到控制台时临时按 UTF-8 读写。重定向的测试管道保持原样。
+struct ConsoleEncoding {
+    UINT input = 0, output = 0;
+    ConsoleEncoding() {
+        DWORD mode;
+        if (GetConsoleMode(GetStdHandle(STD_INPUT_HANDLE), &mode)) {
+            const UINT cp = GetConsoleCP();
+            if (cp && cp != CP_UTF8 && SetConsoleCP(CP_UTF8)) input = cp;
+        }
+        if (GetConsoleMode(GetStdHandle(STD_OUTPUT_HANDLE), &mode)) {
+            const UINT cp = GetConsoleOutputCP();
+            if (cp && cp != CP_UTF8 && SetConsoleOutputCP(CP_UTF8)) output = cp;
+        }
+    }
+    ~ConsoleEncoding() {
+        if (input) SetConsoleCP(input);
+        if (output) SetConsoleOutputCP(output);
+    }
+};
+#endif
 
 bool readText(const std::string& prompt, std::string& value) {
     std::cout << prompt;
@@ -160,6 +187,19 @@ bool runAnalysis(const ExchangeGraph& graph) {
     return true;
 }
 
+void showRoutes(const ExchangeGraph& graph, const RouteSearchResult& result) {
+    std::cout << "扫描 " << result.scanned << " 条邻接边，发现 " << result.found << " 个达标简单闭环。"
+              << "展示 " << result.routes.size() << " 条可复核路线。\n";
+    if (result.truncated)
+        std::cout << "已达扫描上限，只能比较已搜索的路线，不能视为全图完整排名。\n";
+    if (result.numericSkipped)
+        std::cout << result.numericSkipped << " 个候选的金额超出范围，请调整本金或汇率。\n";
+    for (std::size_t i = 0; i < result.routes.size(); ++i) {
+        std::cout << "\n第 " << i + 1 << " 条，收益按各自起点币种计算。\n";
+        showReport(graph, result.routes[i].report);
+    }
+}
+
 void showMenu() {
     std::cout << "\n===== 套汇检测程序 =====\n"
               << " 1. 添加币种\n"
@@ -169,16 +209,20 @@ void showMenu() {
               << " 5. 保存整图到文件\n"
               << " 6. 查看当前币种与汇率\n"
               << " 7. 查看负对数权重\n"
-              << " 8. 检测套汇并展示兑换方案\n"
+              << " 8. Bellman–Ford 对照（全部起点、无手续费、不限步）\n"
               << " 9. 按名称查询币种编号\n"
               << "10. 检查图数据是否合法\n"
               << "11. 分层 DAG 套汇求解（步数与手续费）\n"
+              << "12. 检索不同的简单盈利闭环（最多展示30条）\n"
               << " 0. 退出\n";
 }
 
 } // namespace
 
 int main() {
+#ifdef _WIN32
+    ConsoleEncoding consoleEncoding;
+#endif
     ExchangeGraph graph; // 唯一图对象。每次分析都即时计算，不保留过期结果。
     std::cout << std::setprecision(12)
               << "可手动录入汇率，或使用菜单 4 导入 data/profitable.txt 等样例。\n"
@@ -252,7 +296,8 @@ int main() {
                 if (reportStatus(validateGraph(graph), "A4 validateGraph"))
                     std::cout << "图数据检查通过。\n";
                 break;
-            case 11: {
+            case 11:
+            case 12: {
                 if (graph.currencies.empty()) {
                     reportStatus(Status::EmptyGraph, "DAG");
                     break;
@@ -265,6 +310,12 @@ int main() {
                 if (!readNumber("最多兑换次数（1—100）：", steps)
                     || !readNumber("每笔手续费（%，例如 0.5）：", fee)
                     || !readNumber("初始金额：", amount)) return 0;
+                if (choice == 12) {
+                    RouteSearchResult routes;
+                    if (reportStatus(searchSimpleCycles(graph, start, steps, fee, amount, routes), "search"))
+                        showRoutes(graph, routes);
+                    break;
+                }
                 ExchangeCycle cycle;
                 ArbitrageReport report;
                 if (reportStatus(solveLayeredDag(graph, start, steps, fee, amount, cycle, report), "DAG")) {
@@ -277,7 +328,7 @@ int main() {
                 break;
             }
             default:
-                std::cout << "没有这个菜单选项，请输入0到11。\n";
+                std::cout << "没有这个菜单选项，请输入0到12。\n";
                 break;
         }
     }

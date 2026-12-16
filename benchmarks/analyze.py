@@ -18,6 +18,10 @@ with (folder / 'summary.csv').open(encoding='utf-8', newline='') as f:
 with (folder / 'raw.csv').open(encoding='utf-8', newline='') as f:
     raw = list(csv.DictReader(f))
 meta = json.loads((folder / 'environment.json').read_text(encoding='utf-8'))
+if meta.get('experiment') != 'layered-frontier-v1':
+    raise ValueError('Use the analysis script matching this historical run to preserve its interpretation')
+if not __debug__:
+    raise RuntimeError('Run Python without -O to keep measurement checks enabled')
 assert hashlib.sha256((folder / 'raw.csv').read_bytes()).hexdigest() == meta['raw_sha256']
 assert len(raw) == 2250 and len(summary) == 150
 for row in raw:
@@ -30,17 +34,41 @@ for row in summary:
     seed_medians = [statistics.median(float(r['us_per_call']) for r in samples if r['seed'] == seed)
                     for seed in sorted({r['seed'] for r in samples})]
     assert len(samples) == 15 and len(seed_medians) == 3
+    assert {(int(r['seed']), int(r['repeat'])) for r in samples} == {
+        (seed, rep) for seed in (20261202, 20261203, 20261204) for rep in range(1, 6)}
+    assert float(row['min_seed_median_us']) == min(seed_medians)
+    assert float(row['max_seed_median_us']) == max(seed_medians)
     assert abs(statistics.median(seed_medians) - float(row['median_us'])) < 1e-7
 
-labels = {'dag_single': 'DAG single source', 'dag_all': 'DAG all sources', 'bf_pipeline': 'Bellman-Ford pipeline'}
-colors = {'dag_single': '#2563a6', 'dag_all': '#b05b19', 'bf_pipeline': '#288064'}
-plt.rcParams.update({'font.size': 10, 'svg.fonttype': 'none', 'axes.spines.top': False, 'axes.spines.right': False})
+from matplotlib import font_manager
+
+date = meta['started_at'][:10]
+cn_font = next((font for font in ('Microsoft YaHei', 'Noto Sans CJK SC', 'PingFang SC', 'SimHei')
+                if font in {entry.name for entry in font_manager.fontManager.ttflist}), None)
+
+
+def caption(zh, en):
+    return zh if cn_font else en
+
+
+labels = {'dag_single': caption('指定起点 DAG', 'DAG single source'),
+          'dag_all': caption('全部起点 DAG', 'DAG all sources'),
+          'bf_pipeline': caption('Bellman–Ford 完整流程', 'Bellman-Ford pipeline')}
+colors = {'dag_single': '#175fa1', 'dag_all': '#bd5627', 'bf_pipeline': '#007f70'}
+markers = {'dag_single': 'o', 'dag_all': 's', 'bf_pipeline': '^'}
+plt.rcParams.update({'font.size': 10, 'font.family': cn_font or 'DejaVu Sans', 'svg.fonttype': 'path',
+                     'axes.spines.top': False, 'axes.spines.right': False,
+                     'axes.edgecolor': '#a3b4c4', 'text.color': '#162839', 'axes.labelcolor': '#2e4356',
+                     'xtick.color': '#405568', 'ytick.color': '#405568', 'axes.unicode_minus': False})
 for series, title, xlabel, variable in [
-    ('size', 'Currency count scaling: density=1, K=n', 'Currencies n (count)', 'n'),
-    ('steps', 'Step budget scaling: n=100, density=0.25', 'Maximum exchanges K (count)', 'k'),
-    ('density', 'Edge count scaling: n=100, K=25', 'Directed edges m (count)', 'm'),
+    ('size', caption('币种规模对运行时间的影响    /    完全图 · K = n', 'Currency count, density = 1, K = n'),
+     caption('币种数 n', 'Currencies n'), 'n'),
+    ('steps', caption('步数上限对运行时间的影响    /    n = 100 · 密度 25%', 'Step budget, n = 100, density = 0.25'),
+     caption('最多兑换次数 K', 'Maximum exchanges K'), 'k'),
+    ('density', caption('兑换边数对运行时间的影响    /    n = 100 · K = 25', 'Edge count, n = 100, K = 25'),
+     caption('有向边数 m', 'Directed edges m'), 'm'),
 ]:
-    fig, axes = plt.subplots(1, 2, figsize=(11.8, 4.6), sharey=True)
+    fig, axes = plt.subplots(1, 2, figsize=(11.8, 5.1), sharey=True)
     for profitable, ax in zip(['0', '1'], axes):
         for algorithm in labels:
             selected = [r for r in summary if r['series'] == series and r['profitable'] == profitable
@@ -50,20 +78,33 @@ for series, title, xlabel, variable in [
             ys = [float(r['median_us']) / 1000 for r in selected]
             low = [float(r['min_seed_median_us']) / 1000 for r in selected]
             high = [float(r['max_seed_median_us']) / 1000 for r in selected]
-            ax.plot(xs, ys, marker='o', markersize=4, color=colors[algorithm], label=labels[algorithm])
-            ax.fill_between(xs, low, high, color=colors[algorithm], alpha=.12)
-        ax.set_title('No profitable cycle (all rates=1)' if profitable == '0' else 'Planted profitable 2-edge cycle')
-        ax.set_xlabel(xlabel)
+            ax.plot(xs, ys, marker=markers[algorithm], markersize=5, color=colors[algorithm], label=labels[algorithm],
+                    linestyle='--' if algorithm == 'dag_single' else '-', linewidth=1.95)
+            ax.fill_between(xs, low, high, color=colors[algorithm], alpha=.13)
+        ax.set_title(caption('全部倍率为 1', 'All rates equal 1') if profitable == '0'
+                     else caption('只有 C0 → C1 的倍率为 1.01', 'Planted profitable 2-edge cycle'), pad=14, fontsize=11)
+        ax.set_xlabel(xlabel, labelpad=7)
+        if series == 'size':
+            ax.set_xticks([10, 25, 50, 100])
+        if series == 'steps':
+            ax.set_xticks([1, 10, 25, 50, 75, 100])
         ax.set_yscale('log')
-        ax.grid(True, which='major', alpha=.2)
-        ax.legend(fontsize=8)
-    axes[0].set_ylabel('Public API time per call (ms, log scale)')
-    fig.suptitle(title, fontsize=13)
-    fig.text(.5, .015, 'Source: raw.csv, 2026-12-02; -O2; median of 3 seed medians (5 batches/seed). Band: seed-median min–max.',
-             ha='center', fontsize=8)
-    fig.tight_layout(rect=(0, .05, 1, .94))
-    fig.savefig(folder / (series + '.png'), dpi=220)
-    fig.savefig(folder / (series + '.svg'))
+        if series == 'steps':
+            ax.yaxis.set_major_locator(matplotlib.ticker.LogLocator(base=10, subs=(1, 2, 5)))
+            ax.yaxis.set_major_formatter(matplotlib.ticker.FuncFormatter(lambda y, _: f'{y:g}'))
+            ax.yaxis.set_minor_formatter(matplotlib.ticker.NullFormatter())
+        ax.grid(True, axis='y', which='major', alpha=.25)
+        ax.set_axisbelow(True)
+    axes[0].set_ylabel(caption('每次调用耗时（毫秒，对数坐标）', 'Time per call (ms, log scale)'), labelpad=10)
+    fig.suptitle(title, fontsize=15, fontweight='bold', y=.968)
+    fig.legend(*axes[0].get_legend_handles_labels(), loc='lower center', bbox_to_anchor=(.5, .066),
+               ncol=3, frameon=False, columnspacing=3.5)
+    note = caption('每种子计时 5 批，取 3 个种子中位数的中位数。色带表示种子中位数范围。',
+                   'Median of 3 seed medians (5 batches per seed). Band shows the seed-median range.')
+    fig.text(.5, .025, f'raw.csv    /    {date}    /    GCC -O2    /    {note}', ha='center', fontsize=9, color='#4b657b')
+    fig.tight_layout(rect=(.012, .137, .988, .93), w_pad=2.8)
+    fig.savefig(folder / (series + '.png'), dpi=240)
+    fig.savefig(folder / (series + '.svg'), metadata={'Date': meta['finished_at']})
     plt.close(fig)
 
 def get(series, algorithm, n=100, k=100, density=1, profitable=1):
@@ -95,121 +136,103 @@ scale_ratio = float(large['dag_all']['median_us']) / float(small['dag_all']['med
 no_cycle_bf = get('size', 'bf_pipeline', profitable=0)
 yes_cycle_bf = get('size', 'bf_pipeline')
 bf_ratio = float(yes_cycle_bf['median_us']) / float(no_cycle_bf['median_us'])
-cpu = meta.get('hardware', {}).get('cpu', meta['cpu'])
+cpu = str(meta.get('hardware', {}).get('cpu') or meta['cpu']).strip()
 ram = meta.get('hardware', {}).get('ram_bytes')
 ram_text = f'{ram / 1024**3:.1f} GiB' if ram else '未读取'
 report = f'''# 套汇算法性能实验与复杂度分析
 
-实验编号：ARB-PERF-20261202-01。采集时间：{meta['started_at']} 至 {meta['finished_at']}。本报告数据全部来自本机实际执行，未用理论复杂度推造耗时。
+本次采集从 {meta['started_at']} 到 {meta['finished_at']}，以本地时区为准。实验编号为 ARB-PERF-{date.replace("-", "")}-01。
 
-## 1. 可引用结论
+## 1. 结论与适用范围
 
-在 {cpu} 上，以 GCC -O2 编译现有 C++ 核心，在100币种、9900条有向边、K=100且存在盈利环的数据上，单起点DAG、全起点DAG和Bellman–Ford完整流程的每次调用时间中位数分别为 **{ms(large['dag_single'])} ms、{ms(large['dag_all'])} ms、{ms(large['bf_pipeline'])} ms**。统计量为三个固定种子的批次中位数再取中位数，每种子五个计时批次。全起点DAG约为单起点的{ratio:.2f}倍。两种算法求解目标不同，这不是等价任务下的胜负排名。
+在 {cpu} 上用 GCC -O2 编译。对 100 个币种、9,900 条有向边、K = 100 且只有 C0 → C1 一条边的倍率大于 1 的图，指定起点 DAG、全起点 DAG、Bellman–Ford 完整流程每次调用的耗时中位数分别为 **{ms(large['dag_single'])} ms、{ms(large['dag_all'])} ms、{ms(large['bf_pipeline'])} ms**。全起点与指定起点的耗时比为 {ratio:.2f}。
 
-## 2. 实验对象与计时边界
+**这类输入很适合剪枝。** 盈利闭环必经 C0 → C1，旋转到最小编号后起点只能是 C0。两个 DAG 模式实际都只需处理一个起点。所有倍率均为 1 时，两者都可在预处理后结束。多条边都有增益时仍可能要处理全部起点。不能把这组时间推广到任意稠密图。
 
-- dag_single：solveLayeredDag(graph, 0, K, 0, 100, ...)，只求从C0出发、最多K步的最优盈利回程路线。
-- dag_all：solveLayeredDag(graph, -1, K, 0, 100, ...)，枚举所有起点，比较相对收益率。
-- bf_pipeline：detectArbitrage → 有候选时recoverCycle → evaluateCycle，求一条经复核的盈利闭环，不保证给定K内最优。没有候选时不恢复、不复核。
-- 使用steady_clock在同一C++进程内计时。包含公开接口内部图校验、内存分配、图复制、对数变换、求解、路径恢复与收益复核。排除数据生成、编译、文件读写、进程启动、Node HTTP和浏览器渲染。
-- 本轮专门使用-O2、-DNDEBUG优化构建，Windows静态链接。现有npm常规构建没有-O2，故不能直接把本报告耗时当成当前网页端到端耗时。
+## 2. 计时范围
 
-## 3. 环境与可复现性
+- `dag_single` 从 C0 出发，求最多 K 步的最优盈利回程。
+- `dag_all` 覆盖所有起点，按收益率比较，合并同一闭合游走的不同起点旋转。
+- `bf_pipeline` 调用 detectArbitrage，存在候选时继续 recoverCycle 和 evaluateCycle。目标是给出一个经复核的负环候选，未限制步数或指定起点。
+- 三个方法在同一进程用 steady_clock 计时，包含各自公开接口的校验、分配、复制、对数、求解、恢复与复核。编译、生成图、文件读写、新建进程、HTTP 和网页绘制均在计时范围外。
+- 本金为 100，每笔费率为 0。使用 -O2 和 -DNDEBUG，与 npm 的 Release 构建一致。Windows 采用静态链接。
 
-- 操作系统：{meta['platform']}。
-- CPU：{cpu}；逻辑处理器数：{meta['logical_cpus']}；物理内存：{ram_text}。
-- 编译器：{meta['compiler'].splitlines()[0]}。
-- 代码基线：{meta['git_head']}，工作区包含未提交修改。各参与编译源码、头文件和实验驱动的SHA-256，以及实际编译命令见environment.json。
-- 原始数据raw.csv：2250行计时记录；summary.csv：150行算法配置汇总。25种(n,密度,K)配置×2种盈利状态×3种子×3算法×5批次。
-- 随机种子：20261202、20261203、20261204。生成器使用mt19937与显式Fisher–Yates洗牌，算法执行顺序按种子轮换。
-- 每个算法配置预热3次，自适应校准批量，每批尽量达到10 ms，上限4096次调用，再记录5个批次的每次调用平均时间。中位数跨批次统计；不是2250次单独进程启动，也不是2250个相互独立样本。
-- 三个种子在完全图或只保留固定骨架时可能产生相同拓扑，因此不能宣称每个配置都有三个独立图实例。
-- CPU未独占，未锁定频率；结果受后台负载、缓存和系统调度影响。不外推到其他硬件，也不据此拟合确定的复杂度指数。
+## 3. 复现与统计
 
-复现：在项目根目录运行 python benchmarks/run.py --output docs/performance/新的空目录，再运行 python benchmarks/analyze.py docs/performance/新的空目录。已有非空数据目录会拒绝覆盖。需要Python与Matplotlib；构建时需要GCC。
+操作系统为 {meta['platform']}，逻辑处理器有 {meta['logical_cpus']} 个，内存为 {ram_text}。编译器为 {meta['compiler'].splitlines()[0]}。Git 基线为 `{meta['git_head']}`。本次实际参与编译的源文件散列和命令见 [environment.json](environment.json)，以工作区内容为准。
 
-## 4. 数据集与正确性约束
+1. 在源码根目录运行 `python benchmarks/run.py --output build/perf-new`，目标目录应为空。需要 Python 3 和 GCC。
+2. 安装有 Matplotlib 时，运行 `python benchmarks/analyze.py build/perf-new`。分析程序会校验原始数据的 SHA-256、判定结果、批次和统计量。
+3. 参见 [原始计时](raw.csv)、[汇总](summary.csv) 和 [分析校验](analysis-validation.json)。25 种规模、密度和步数的组合分别测试两种盈利状态、三个种子、三种方法和五个计时批次，得到 2,250 行原始计时、150 行汇总。
 
-图不含自环与平行同向边。先建立覆盖所有节点的有向环，再确保1→0存在，使C0→C1→C0可闭合，再按种子添加其他边。目标边数取round(density×n(n−1))与骨架边数的较大值。实际密度随raw.csv记录；例如n=10、请求密度0.05时实际为11条边，而不是4或5条边。
+固定种子为 20261202、20261203、20261204。使用 mt19937 和 Fisher–Yates 洗牌，按种子轮换执行顺序。每一配置预热 3 次，自适应校准每批调用次数，目标为 10 ms，最多 4,096 次。每批记录平均单次耗时，先取每个种子 5 批的中位数，再取 3 个种子中位数的中位数。图中色带展示这 3 个中位数的最小到最大值。完全图可能出现完全相同的拓扑。机器未锁频，CPU 未独占，小幅差异应谨慎解释。
 
-无盈利组的汇率全为1，所有回程收益为0；盈利组仅把C0→C1设为1.01，其余为1，植入收益率1%的两边环。手续费为0，本金100。所有计时调用都检查机会判定是否符合已知构造；K=1时DAG应无盈利回程，而BF仍能找到两边环。完整最优收益和路径正确性由既有独立穷举测试覆盖，不把计时中的布尔检查冒充完整最优性证明。
+## 4. 数据构造与检查
 
-两组数据是受控基准：正例迫使BF持续松弛，反例使BF能首轮提前结束。它们不是现实汇率分布，也不是全部最坏输入。增加K和枚举起点后，可重复利用盈利环，因此输出路线长度、收益均可能不同。
+无自环、无平行同向边。先用有向环覆盖所有节点并加入 C1 → C0，再按种子补边。目标边数为 round(密度 × n × (n − 1)) 与骨架边数的较大值。n = 10、请求密度为 0.05 时，实际有 11 条边。CSV 同时记录请求密度和实际密度。
 
-## 5. 规模实验
+无盈利组全部倍率为 1。盈利组只有 C0 → C1 的倍率为 1.01，其余为 1，故存在 1% 收益的两步闭环。每次计时都检查有无机会的判定。K = 1 时 DAG 应无盈利回程，BF 仍可找到两步环。路径与最优值另由独立算法验证。
 
-固定请求密度1（有向完全图），K=n，以下均为有盈利环组。时间单位ms，展示四位小数；更高精度和跨种子范围见CSV。
+## 5. 币种规模
+
+下表采用有盈利环的完全图，K = n。
 
 {chr(10).join(tables)}
 
-![规模实验](size.png)
+![币种规模实验](size.png)
 
-从10到100币种，当前全起点DAG实测耗时增加约{scale_ratio:.2f}倍。n、m和K在本组同时变化，不能把这个倍数解释为只增加币种数的独立效果。
+从 10 到 100 个币种，全起点 DAG 耗时之比约为 {scale_ratio:.2f}。n、m 和 K 同时变化，无法单独归因于 n。
 
-## 6. 步数实验
+## 6. 步数上限
 
-固定n=100，m=2475，请求密度0.25，有盈利环组。
+固定 n = 100、m = 2,475，密度为 25%，下表采用有盈利环组。
 
 {chr(10).join(steps_table)}
 
 ![兑换步数实验](steps.png)
 
-K=1时DAG与BF的判定目标不同，不应根据该行计算等价任务加速比。BF根本没有K参数，各K行是同一类任务的重复测量，其波动反映重复实验噪声。DAG在每层扫描边表，随着K增加，计时与前驱存储均增加，但图校验等固定开销使总时间不要求严格线性。
+DAG 在每层仅扩展上一层改善过的顶点。随着 K 增大，潜在层数和前驱表容量增加。固定的图校验、对数和回程距离开销也会影响总时长。BF 没有 K 参数，各行重复测量同类任务。K = 1 时两者目标不同。
 
-## 7. 边密度实验
+## 7. 边数
 
-固定n=100、K=25，有盈利环组。请求密度0.01受固定骨架约束，实际边数为101。
+固定 n = 100、K = 25，下表采用有盈利环组。请求密度为 0.01 时受骨架约束，实际有 101 条边。
 
 {chr(10).join(density_table)}
 
-![边数实验](density.png)
+![兑换边数实验](density.png)
 
-## 8. 提前终止与算法目标
+## 8. 提前终止
 
-在n=100、m=9900条件下，BF无盈利组为{ms(no_cycle_bf)} ms，有盈利组为{ms(yes_cycle_bf)} ms，后者约为前者的{bf_ratio:.2f}倍。无盈利组全1汇率使第一轮没有松弛，BF提前终止；有盈利环则运行至第n轮，并额外恢复、复核。这说明输入结构与提前终止对常数和实测时间有很大影响。
-
-BF回答全图是否存在候选并给出一条路线；DAG回答指定起点/全部起点与K约束下的最优回程。K=n、枚举全部起点在精确算术下可覆盖盈利简单环，但本程序还设浮点容差和收益阈值，二者不应被描述为所有数值边界都严格等价。
+在 n = 100、m = 9,900 的完全图中，BF 无盈利组耗时为 {ms(no_cycle_bf)} ms，有盈利组为 {ms(yes_cycle_bf)} ms，时间比为 {bf_ratio:.2f}。全部倍率为 1 时，BF 第一轮没有松弛，即可提前结束。有盈利环时需执行至第 n 轮，并继续恢复和复核。
 
 ## 9. 当前实现的复杂度
 
-令n为币种数，m为有向报价数，K为兑换上限，S为枚举起点数（单起点S=1，全起点S=n），L为恢复路线长度（DAG中L≤K）。以下按名称长度有界、unordered_map和unordered_set平均常数查找分析；恶意哈希冲突或任意长名称需额外计入。
+记 n 为币种数，m 为有向边数，K 为步数上限，S 为真正处理的起点数，L 为恢复路线长度。固定起点 S ≤ 1，全起点 S ≤ n。以下按名称长度有界、哈希表平均常数时间分析。用 Q 表示固定容量端点位图占用的机器字数，本版为 100 × 100 位。
 
-### 9.1 图校验不能忽略
+### 9.1 图与校验
 
-src/graph.cpp的validateGraph用unordered_set查币种、unordered_map核对编号，用std::set<pair<int,int>>检查重复边。平均时间V=O(n+m log(m+1))，辅助空间O(n+m)。因此当前完整接口的复杂度不能只写成纯松弛循环复杂度。
+`validateGraph` 用哈希集合检查币种名，核对名称到编号的映射，用位图检查每个有序端点对。平均时间 O(n + m + Q)，辅助空间 O(n + Q)。若推广到可变容量 C，位图成本为 Θ(C²) 位。
 
-### 9.2 分层DAG
+`findCurrency` 平均 O(1)，`addCurrency` 平均摊销 O(1)，`setExchangeRate` 线性查找已有报价，耗时 O(m)。文本输入长度为 B 时，解析、保存与回读还需计入 O(B) 的文本处理以及文件系统开销。
 
-状态D[k,v]是从指定起点恰好兑换k次到v的最大对数收益。转移D[k,v]=max(D[k−1,u]+ln(q(u,v)))。层号严格递增，0…K是拓扑序；所有到同一(k,v)的后续可选交易相同，因此只保留最优前缀不损失最优解。
+### 9.2 分层 DAG
 
-每起点分配(K+1)×n前驱表，耗时O(Kn)。每层清空n个得分并扫描m条边，K层耗时O(K(n+m))；回溯O(K)。进入接口校验、复制图和计算对数需要O(V+n+m)，最终有盈利路线时evaluateCycle还校验整图并用O(L)复核。合计：
+图预处理、建立正反邻接表和对数权值需 O(n + m + Q)，初始化复用的前驱表需 O(Kn)。每个起点先反向 BFS，最多检查 n 个节点、m 条边。每层复制和比较 n 个得分，只扫描上一层有改进的顶点出边。设 a(s,k) 为该层实际扫描边数，k_s 为执行的层数。
 
-- 单起点完整接口：O(n+m log(m+1)+K(n+m))。
-- 枚举S起点完整接口：O(n+m log(m+1)+S K(n+m))。
-- 全起点S=n：O(n+m log(m+1)+nK(n+m))。
-- 辅助空间：O(Kn+n+m)，通常写O(Kn+m)。各起点依次处理并复用生命周期，不乘S。
+- 总时间上界为 O(Q + Kn + (S+1)(n+m) + Σ_s Σ_k (n + a(s,k)))，其中 k ≤ k_s ≤ K。
+- 最坏固定起点为 O(Q + K(n+m))，全起点为 O(Q + nK(n+m))。当 K = n、m = Θ(n²) 时，主循环的上界分别为 O(n³) 和 O(n⁴)。
+- 恢复和逐笔复核最多需要 O(K)。额外空间为 O(Q + Kn + m)，包括前驱、图副本、邻接表、对数权值、BFS 队列和滚动得分。不同起点复用前驱空间，无需复制 K 份边。
+- int 占 4 字节时，n = 100、K = 100 的前驱表共 40,400 字节，约 39.45 KiB。这只计算前驱表容量。
 
-两行滚动得分只需O(n)，但保存路径的前驱表仍需O(Kn)，不能把整个算法空间写成O(n)。没有真正复制K层边表，因此不占O(Km)的边存储。
+### 9.3 Bellman–Ford 和简单闭环
 
-当K=n且m=Θ(n²)时，单起点主循环O(n³)，全起点主循环O(n⁴)；稀疏图m=Θ(n)时分别为O(n²)、O(n³)。n≤100的容量限制不意味着扩展成本可以忽略。
+BF 的建权、候选恢复和复核包含常数次图校验。最多 n 轮各扫描 m 条边，整条流程上界 O(Q + n + m + nm)，额外空间 O(Q + n + m)。首轮即可退出的输入只需 O(Q + n + m)。
 
-### 9.3 Bellman–Ford完整流程
+简单环检索使用回溯和反向最短步数剪枝，未经限制的搜索量可随 n 阶乘增长。记 T 为实际扫描的邻接边数（最多 50,000），R 为最多保留的路线数（30），H = min(n,K)。每次尝试入榜可能需要 O(H) 的复核和 O(R) 的有序插入。保守总上界为 O(Q + (S+1)(n+m) + T(H+R))，额外空间 O(Q + n + m + RH)。达到上限且仍有未搜索的分支时，结果只代表已搜索范围。这组进程内实验没有对简单环计时。
 
-buildLogWeights先校验再计算m个负对数。detectArbitrage最多n轮，每轮m条边，O(nm)。有候选时recoverCycle先校验，再倒追和恢复至多n条边；evaluateCycle再次校验并复核路线。整条流程最坏平均时间O(n+m log(m+1)+nm)，辅助空间O(n+m)。全1反例首轮提前结束，时间可降至O(n+m log(m+1))，且不进入恢复和复核。
+## 10. 使用限制
 
-### 9.4 图管理与文件操作
-
-findCurrency平均O(1)，addCurrency均摊平均O(1)，setExchangeRate因线性查重/更新为O(m)。这些结论忽略有界名称的字符处理成本。parseGraph解析输入后调用validateGraph，若输入文本长度为B，则平均O(B+n+m log(m+1))；saveToFile还生成文本并写入、读回比对，平均O(B+n+m log(m+1))，另有文件系统开销。浏览器排序与绘图不包含在本轮计时中。
-
-### 9.5 空间量级示例（理论估算，不是实测峰值内存）
-
-前驱表payload为(K+1)n×sizeof(int)字节；两行得分为2n×sizeof(long double)，另有m个对数、图副本、校验集合、向量对象和分配器开销。若int为4字节，n=100、K=100时仅前驱整数payload为40400字节，约39.45 KiB；只算前驱表不能代表整个进程内存。本轮未采集RSS或峰值内存，因此不提供伪造的内存实测数值。
-
-## 10. 报告引用建议与限制
-
-可引用：本项目性能实验ARB-PERF-20261202-01，2026-12-02，raw.csv、summary.csv及environment.json，图1规模、图2步数、图3边数。引用时同时注明硬件、-O2、计时边界、输入构造及统计量。
-
-本轮未测并发、HTTP端到端、交互渲染、真实交易网络和峰值内存；不宣称已经完成这些场景的性能验收。理论空间复杂度与前驱表容量估算已给出，硬件或编译选项变更后应重新采集时间数据。不得把本轮计时当作算法正确性测试的替代。
+报告描述合成图上的单进程耗时，未采集峰值内存、浏览器交互或网络耗时。解释图表时应同时说明编译选项、输入构造、计时边界和各方法的求解目标。改变硬件、编译器或算法后，应在新目录重新采集。
 '''
 (folder / 'REPORT.md').write_text(report, encoding='utf-8')
 (folder / 'analysis-validation.json').write_text(json.dumps({

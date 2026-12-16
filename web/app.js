@@ -1,14 +1,24 @@
-import { isPositiveDecimal, maxDraftBytes, parseDraft, serializeDraft, serializeSnapshot } from './draft.js';
+import { validCurrency, parseDraft, serializeDraft, serializeSnapshot } from './draft.js';
 import { createGraphView } from './graph-view.js';
 import { createReferenceFeed } from './reference-feed.js';
+import { examples, classroom, samples, samplePath } from './samples.js';
+import { createRequestSlot, parameters, reportText } from './workbench.js';
+import { textElement, renderResult, renderAnalysis, renderRoutes } from './results.js';
+import { makeResultImage } from './result-image.js';
+import { readBatch, maxDatasets } from './batch-import.js';
 
 const byId = id => document.getElementById(id);
-const native = document.querySelector('meta[name="arbitrage-runtime"]').content === 'native';
+const runtime = document.querySelector('meta[name="arbitrage-runtime"]').content;
+const native = runtime === 'native';
+const dataRequest = createRequestSlot();
+const engineRequest = createRequestSlot();
 const view = createGraphView(byId('graph'), byId('graph-empty'), focusCurrency);
 const none = { currencies: [], edges: [] };
 const pageSize = 12;
 const draftKey = 'currency-arbitrage.custom-draft.v1';
 const referenceMode = 'reference_rates';
+const importedDatasets = new Map();
+let nextDatasetId = 1;
 const state = {
     graph: none,
     source: '0 0\n',
@@ -16,9 +26,9 @@ const state = {
     weights: null,
     cycle: [],
     page: 0,
-    sourceRequest: 0,
-    activeRequest: null,
-    lastAction: null,
+    solution: null,
+    onlyCycle: false,
+    revision: 0,
     customSource: null,
     removal: null,
     referenceSnapshot: null,
@@ -41,16 +51,6 @@ const referenceFeed = createReferenceFeed({
     },
 });
 
-const examples = {
-    network_demo: '19 个币种、43 条单向兑换边的合成样例，用于查看区域内连接和跨区兑换路径。',
-    profitable: '从 1 USD 出发，闭环换回 1.064 USD，预期收益 6.4%。',
-    no_arbitrage: '闭环乘积为 0.931，预期不会报告盈利套汇。',
-    break_even: '闭环乘积为 1，正好盈亏平衡。',
-    disconnected: 'AAA、BBB、CCC 分量的闭环乘积为 1.2，预期收益 20%。',
-    near_threshold: '1.00000000001 可形成候选，预期未通过最终收益阈值。',
-    invalid_rate: '汇率为 0，解析将拒绝此输入。',
-};
-
 const statusCopy = {
     InvalidInput: ['输入不合法', '请检查数值、字段和图数据格式。'],
     NotFound: ['币种未找到', '兑换边引用的币种需要先在图中声明。'],
@@ -64,23 +64,38 @@ const statusCopy = {
     NumericError: ['金额超出计算范围', '请检查数值范围或尝试调整起始金额。'],
     EngineUnavailable: ['尚未构建 C++ 程序', '按照 README 编译 arbitrage_web 后重试。'],
     EngineError: ['无法运行 C++ 程序', '请检查终端输出和编译环境。'],
-    InputTooLarge: ['图文本过大', '草稿最多支持 2 MB。'],
+    EngineBusy: ['计算任务较多', '请稍后重试。'],
+    EngineMismatch: ['本地程序版本不匹配', '请在源码目录运行 npm run build 后刷新本页。'],
+    EngineTimeout: ['计算超时', '可减少兑换次数或指定起点后重试。'],
+    EngineOutputTooLarge: ['计算结果过大', '请缩小步数或指定起点后重试。'],
+    InputTooLarge: ['图文本过大', '草稿最多支持 2 MiB。'],
 };
 
-function textElement(tag, value) {
-    const element = document.createElement(tag);
-    element.textContent = value;
-    return element;
+const result = byId('run-result');
+const routes = byId('route-results');
+const diagnostic = byId('diagnostic-result');
+const draft = byId('draft');
+const sourceSelect = byId('sample');
+
+for (const [group, options] of [['example-options', examples], ['classroom-options', classroom]]) {
+    byId(group).append(...Object.entries(options).map(([id, item]) => new Option(item.label, id)));
 }
+sourceSelect.value = 'network_routes';
 
 function editorMessage(copy = '', error = false) {
     byId('editor-message').textContent = copy;
     byId('editor-message').dataset.error = String(error);
 }
 
+function isDirty() {
+    return !byId('draft-dirty').hidden;
+}
+
 function requireAppliedDraft() {
-    if (byId('draft-dirty').hidden) return true;
+    if (!isDirty()) return true;
     editorMessage('请先应用或撤销图文本修改。', true);
+    for (const group of byId('editor').querySelectorAll('details')) group.open = true;
+    draft.focus();
     return false;
 }
 
@@ -89,42 +104,88 @@ function setDraftDirty(dirty) {
     byId('discard-draft').hidden = !dirty;
 }
 
-function runResult(title, copy, tone = 'neutral', details = []) {
-    const card = byId('run-result');
-    card.dataset.tone = tone;
-    card.replaceChildren(textElement('strong', title), textElement('p', copy), ...details);
+function refreshButtons() {
+    const busy = Boolean(engineRequest.kind || dataRequest.kind);
+    const noGraph = !state.graph || !state.graph.currencies.length;
+    const blocked = !native || busy || isReferenceMode();
+    for (const id of ['analyze', 'search-routes', 'validate', 'weights']) {
+        byId(id).disabled = blocked || isDirty() || (id === 'validate' ? !state.graph : noGraph);
+    }
+    byId('parse').disabled = blocked;
+    byId('download').disabled = isReferenceMode() ? !state.referenceSnapshot : isDirty() || !state.graph || Boolean(dataRequest.kind);
+    byId('export-result').hidden = !state.solution || isDirty();
+    byId('export-figure').hidden = byId('export-result').hidden;
+    byId('run-form').setAttribute('aria-busy', String(Boolean(engineRequest.kind)));
+    byId('imported-datasets').hidden = !importedDatasets.size;
+    byId('keep-import').hidden = !importedDatasets.has(state.sample);
+    byId('clear-imports').hidden = !importedDatasets.size;
+    byId('show-imports').hidden = !importedDatasets.size || !byId('batch-status').hidden;
 }
 
 function blankResult() {
-    if (native) {
-        runResult('等待检测', '选择样例或编辑报价后，点击运行检测。');
-    } else {
-        runResult('当前为静态预览', '在项目目录运行本地服务即可连接 C++ 模块。');
-    }
+    if (isDirty()) renderResult(result, '图文本尚未应用', '请在编辑区应用或撤销修改，再运行检测。', 'warning');
+    else if (!native) renderResult(result, '仅可预览', '在源码目录执行 npm run build 和 npm start，再打开本地地址。');
+    else if (!state.graph) renderResult(result, '请先修正图文本', '可使用下方数据检查工具，或切换至其他样例。', 'warning');
+    else if (!state.graph.currencies.length) renderResult(result, '当前还没有币种', '请在下方添加币种，或选择数据来源。');
+    else renderResult(result, '等待检测', '选择起点和本金后运行检测，或检索多条简单闭环。');
 }
 
-function refreshButtons() {
-    for (const id of ['analyze', 'parse', 'validate', 'weights']) {
-        byId(id).disabled = !native || state.activeRequest !== null;
+function selectEdges(ids) {
+    state.cycle = ids;
+    state.onlyCycle = false;
+    view.setCycle(ids);
+    renderEdges();
+}
+
+// 结果、可点击的历史路线、导出内容和图表高亮共用一个生命周期。
+// 数据诊断有独立输出，不再通过“最后一次动作”推断结果是否仍然有效。
+function invalidateSolution() {
+    engineRequest.cancel();
+    state.solution = null;
+    byId('output-message').hidden = true;
+    routes.replaceChildren();
+    routes.hidden = true;
+    if (state.cycle.length || state.onlyCycle) selectEdges([]);
+    if (diagnostic.dataset.pending === 'true') diagnostic.textContent = '';
+    diagnostic.dataset.pending = 'false';
+    blankResult();
+    refreshButtons();
+}
+
+function cancelData() {
+    if (dataRequest.kind === 'batch') byId('batch-message').textContent = '导入已取消，已有图未被本次导入替换。';
+    dataRequest.cancel();
+    sourceSelect.value = state.sample;
+    refreshButtons();
+}
+
+function beginData(kind) {
+    const selected = sourceSelect.value;
+    // 切换图时立即取消正在运行的检测，避免旧计算在新样例加载期间显示。
+    if (engineRequest.kind) {
+        engineRequest.cancel();
+        if (diagnostic.dataset.pending === 'true') diagnostic.textContent = '';
+        diagnostic.dataset.pending = 'false';
+        if (!state.solution) blankResult();
     }
+    cancelData();
+    if (kind === 'sample') sourceSelect.value = selected;
+    const ticket = dataRequest.begin(kind);
+    refreshButtons();
+    return ticket;
 }
 
 function rememberCustom(source) {
     state.customSource = source;
+    const notice = byId('storage-notice');
     try {
         if (source === null) localStorage.removeItem(draftKey);
         else localStorage.setItem(draftKey, source);
+        notice.hidden = true;
     } catch {
-        // Keep the current draft in memory if browser storage is unavailable.
+        notice.hidden = false;
+        notice.textContent = '浏览器未能保存本次草稿，请立即导出数据。刷新可能恢复旧版。';
     }
-}
-
-function clearParseResult() {
-    if (state.lastAction !== 'parse') return;
-    state.lastAction = null;
-    state.activeRequest = null;
-    blankResult();
-    refreshButtons();
 }
 
 function isReferenceMode() {
@@ -142,7 +203,9 @@ function showReferenceMode(active) {
     for (const id of ['detection', 'detection-link', 'editor', 'editor-link', 'import-file-button', 'edge-action-head', 'cycle-legend']) {
         byId(id).hidden = active;
     }
-    byId('download').textContent = active ? '下载汇率快照' : '下载草稿';
+    byId('workspace').classList.toggle('reference', active);
+    byId('batch-status').hidden = active || byId('batch-status').hidden;
+    byId('download').textContent = active ? '导出参考汇率' : '导出数据';
     byId('download').disabled = active && !state.referenceSnapshot;
     if (active) {
         for (const id of ['reference-date', 'reference-sync']) {
@@ -153,6 +216,7 @@ function showReferenceMode(active) {
 }
 
 function applyReferenceSnapshot(snapshot) {
+    if (!isReferenceMode()) return;
     const source = serializeDraft(snapshot.graph);
     const first = state.referenceSnapshot === null;
     if (first || source !== state.source) {
@@ -206,6 +270,7 @@ function fillCurrencies() {
     focusCurrency('');
     byId('rate-form').querySelector('button').disabled = names.length === 0;
     byId('remove-currency-button').disabled = names.length === 0;
+    byId('rename-form').querySelector('button').disabled = names.length === 0;
 }
 
 function focusCurrency(name) {
@@ -224,8 +289,13 @@ function renderEdges() {
     const readOnly = isReferenceMode();
     const query = byId('edge-search').value.trim().toLowerCase();
     const sort = byId('edge-sort').value;
-    const visible = edges.map((edge, index) => ({ edge, index })).filter(({edge}) =>
-        edge.from.toLowerCase().includes(query) || edge.to.toLowerCase().includes(query));
+    const chosen = new Set(state.cycle);
+    byId('cycle-only').hidden = !chosen.size;
+    byId('cycle-only').setAttribute('aria-pressed', String(state.onlyCycle));
+    byId('cycle-only').textContent = state.onlyCycle ? '显示所有报价' : '仅看当前路线';
+    const visible = edges.map((edge, index) => ({ edge, index })).filter(({edge, index}) =>
+        (!state.onlyCycle || chosen.has(index)) &&
+        (edge.from.toLowerCase().includes(query) || edge.to.toLowerCase().includes(query)));
     if (sort) visible.sort((a, b) => a.edge[sort].localeCompare(b.edge[sort], 'zh-CN'));
     const connected = new Set(edges.flatMap(edge => [edge.from, edge.to]));
     const isolated = (state.graph?.currencies.length ?? 0) - connected.size;
@@ -235,7 +305,7 @@ function renderEdges() {
     const start = state.page * pageSize;
     const rows = visible.slice(start, start + pageSize).map(({ edge: { from, to, rate }, index }) => {
         const row = document.createElement('tr');
-        row.classList.toggle('is-cycle', state.cycle.includes(index));
+        row.classList.toggle('is-cycle', chosen.has(index));
         row.append(textElement('td', from), textElement('td', to), textElement('td', rate));
         if (state.weights) row.append(textElement('td', state.weights[index]));
         if (readOnly) return row;
@@ -277,7 +347,59 @@ function renderEdges() {
     byId('weight-head').hidden = !state.weights;
     byId('edges-caption').textContent = readOnly ? '同日参考汇率折算出的单向兑换比率。' : state.weights
         ? '负对数权重来自 C++ 模块 B1。'
-        : '从图草稿读取的单向汇率。';
+        : state.onlyCycle ? '仅展示所选路线涉及的兑换边，每个方向显示一次。' : '原始单向报价，不含手续费。';
+}
+
+function refreshParameters() {
+    const dag = byId('solver').value === 'dag';
+    byId('dag-options').hidden = !dag;
+    byId('dag-limits').hidden = !dag;
+    for (const id of ['dag-start', 'dag-steps', 'dag-fee']) byId(id).disabled = !dag;
+    const steps = byId('dag-steps').value || state.graph?.currencies.length || 1;
+    const fee = byId('dag-fee').value;
+    byId('parameter-summary').textContent = dag ? `DAG · ${steps} 步 · ${fee || '—'}%` : 'Bellman–Ford';
+    byId('method-note').textContent = dag ? '默认步数等于币种数。每次兑换均扣费，按收益率选择最优回程。'
+        : '对照算法在全图中寻找一个负环候选，不应用指定起点、步数和手续费。';
+    byId('search-note').textContent = dag ? '检测允许重复绕圈。检索只列简单闭环，最多展示 30 条。'
+        : '检索多条路线时会切回分层模式，使用已设置的起点、步数和费用。';
+    for (const choice of byId('sample-cases').children) {
+        const preset = samples[state.sample]?.cases?.[Number(choice.dataset.index)];
+        if (!preset) continue;
+        choice.setAttribute('aria-pressed', String(dag && byId('dag-start').value === preset[1]
+            && Number(steps) === preset[2] && fee !== '' && Number(fee) === preset[3] && Number(byId('amount').value) === 100));
+    }
+}
+
+function applyPreset([, start, steps, fee]) {
+    byId('solver').value = 'dag';
+    byId('amount').value = '100';
+    byId('dag-start').value = start;
+    byId('dag-steps').value = String(steps);
+    byId('dag-fee').value = String(fee);
+    refreshParameters();
+    invalidateSolution();
+}
+
+function showSample(sample) {
+    const spec = samples[sample];
+    const imported = importedDatasets.has(sample);
+    byId('sample-note').hidden = !spec && !imported;
+    byId('sample-note-title').textContent = imported ? '临时导入' : spec?.cases ? '课堂实验' : '示例说明';
+    byId('sample-expectation').textContent = spec?.note ?? (imported ? '刷新后临时列表会清空。需要保留时请导出，或保存为草稿。' : '');
+    const presets = byId('sample-cases');
+    presets.hidden = !spec?.cases;
+    presets.replaceChildren();
+    if (!spec?.cases) return;
+    presets.append(textElement('span', '套用参数 · 本金 100'));
+    spec.cases.forEach((preset, index) => {
+        const button = textElement('button', preset[0]);
+        button.title = `起点 ${preset[1] || '全部币种'}，最多 ${preset[2]} 次，每笔 ${preset[3]}%`;
+        button.type = 'button';
+        button.dataset.index = String(index);
+        button.addEventListener('click', () => applyPreset(preset));
+        presets.append(button);
+    });
+    applyPreset(spec.cases[spec.preferred ?? 0]);
 }
 
 function changeDraft(source, sample = 'custom', allowInvalid = false, page = 0) {
@@ -289,15 +411,18 @@ function changeDraft(source, sample = 'custom', allowInvalid = false, page = 0) 
         if (!allowInvalid) throw error;
         previewError = error.message;
     }
-    state.sourceRequest += 1;
+    const previous = state.sample;
+    const sameDataset = previous === sample && sample === 'custom';
+    cancelData();
+    engineRequest.cancel();
+    ++state.revision;
     state.source = source;
     state.graph = graph;
     state.sample = sample;
     state.weights = null;
     state.cycle = [];
+    state.onlyCycle = false;
     state.page = Math.min(page, Math.max(0, Math.ceil((graph?.edges.length ?? 0) / pageSize) - 1));
-    state.activeRequest = null;
-    state.lastAction = null;
     state.removal = null;
     state.referenceSnapshot = null;
     if (!isReferenceMode()) referenceFeed.stop();
@@ -305,21 +430,33 @@ function changeDraft(source, sample = 'custom', allowInvalid = false, page = 0) 
     byId('source-error').hidden = true;
     byId('undo-removal').hidden = true;
     if (sample === 'custom' && graph) rememberCustom(source);
-    byId('sample').value = sample;
-    byId('sample-note').hidden = !examples[sample];
-    byId('sample-note-title').textContent = sample === 'network_demo' ? '大网示例' : '示例预期';
-    byId('sample-expectation').textContent = examples[sample] ?? '';
-    byId('draft').value = source;
+    sourceSelect.value = sample;
+    draft.value = source;
     setDraftDirty(false);
     byId('graph-count').textContent = graph
-        ? `${graph.currencies.length} 个币种 · ${graph.edges.length} 条兑换边`
-        : '草稿有格式错误';
-    view.setGraph(graph, previewError);
+        ? `${graph.currencies.length} 个币种 · ${graph.edges.length} 条兑换边` : '草稿有格式错误';
+    byId('graph-hint').textContent = graph?.edges.length > 500
+        ? '稠密图简化背景连线 · 聚焦查看完整连接'
+        : window.matchMedia('(pointer: coarse)').matches ? '轻点聚焦 · 横向拖动节点 · 按钮缩放'
+        : '点击聚焦 · 拖动调整 · Ctrl + 滚轮缩放';
+    byId('rate').value = '';
+    if (!sameDataset && sample !== 'custom') {
+        byId('edge-search').value = '';
+        byId('edge-sort').value = '';
+        byId('dag-start').value = '';
+        if (samples[previous]?.cases) {
+            byId('dag-steps').value = '';
+            byId('dag-fee').value = '0';
+        }
+    }
+    view.setGraph(graph, previewError, sample === 'custom' && !isReferenceMode());
     fillCurrencies();
     renderEdges();
     editorMessage();
-    blankResult();
-    refreshButtons();
+    diagnostic.textContent = '';
+    showSample(sample);
+    refreshParameters();
+    invalidateSolution();
 }
 
 function applyRemoval(graph, message) {
@@ -330,28 +467,55 @@ function applyRemoval(graph, message) {
     editorMessage(message);
 }
 
-// 浏览器负责结构预览，原生解析器复核 long double 数值范围。
-async function applyUserText(source, requestVersion = null) {
-    parseDraft(source);
-    const version = requestVersion ?? ++state.sourceRequest;
-    if (native) {
-        const response = await fetch('./api/parse', {
-            method: 'POST', headers: { 'Content-Type': 'text/plain; charset=utf-8' }, body: source,
-        });
-        if (version !== state.sourceRequest) return false;
-        const reply = await response.json();
-        if (version !== state.sourceRequest) return false;
-        if (reply.status !== 'Ok' && reply.status !== 'EngineUnavailable')
-            throw new Error(statusCopy[reply.status]?.[1] ?? '原生解析失败。');
+function apiError(reply) {
+    if (reply.stage === 'amount') return ['本金无效', '请输入 C++ 可表示的正数，或缩小金额的指数。'];
+    if (reply.stage === 'encoding') return ['文本编码错误', '请先另存为 UTF-8。'];
+    return statusCopy[reply.status] ?? statusCopy.EngineError;
+}
+
+async function post(action, body, signal, amount) {
+    const query = amount ? `?amount=${encodeURIComponent(amount)}` : '';
+    const response = await fetch(`./api/${action}${query}`, {
+        method: 'POST', headers: { 'Content-Type': 'text/plain; charset=utf-8' }, body, signal,
+    });
+    const reply = await response.json();
+    if (!response.ok && reply.status === 'Ok') throw new Error('服务未能完成计算。');
+    return reply;
+}
+
+async function validateSource(source, signal) {
+    if (!native) return;
+    const reply = await post('parse', source, signal);
+    if (reply.status !== 'Ok') {
+        if (reply.status === 'InvalidInput') throw new Error('C++ 解析失败，请检查汇率是否超出可表示范围。');
+        throw new Error(apiError(reply).join('。'));
     }
-    changeDraft(source);
-    return true;
+}
+
+async function applyUserText(source) {
+    parseDraft(source);
+    const ticket = beginData('edit');
+    try {
+        await validateSource(source, ticket.signal);
+        if (!dataRequest.current(ticket)) return false;
+        dataRequest.finish(ticket);
+        changeDraft(source);
+        return true;
+    } catch (error) {
+        if (!dataRequest.current(ticket)) return false;
+        throw error;
+    } finally {
+        if (dataRequest.finish(ticket)) refreshButtons();
+    }
 }
 
 async function loadSample(sample) {
-    const request = ++state.sourceRequest;
-    if (sample === referenceMode && native) {
-        if (isReferenceMode()) return;
+    if (importedDatasets.has(sample)) {
+        changeDraft(importedDatasets.get(sample).source, sample);
+        return;
+    }
+    if (sample === referenceMode && runtime !== 'static') {
+        if (isReferenceMode()) { cancelData(); return; }
         changeDraft('0 0\n', referenceMode);
         view.setGraph(none, '正在获取联网汇率…');
         referenceFeed.start();
@@ -361,134 +525,109 @@ async function loadSample(sample) {
         changeDraft(state.customSource ?? (!isReferenceMode() && state.graph ? state.source : '0 0\n'));
         return;
     }
+    const ticket = beginData('sample');
+    const status = byId('source-error');
+    status.textContent = '正在载入样例…';
+    status.hidden = false;
     try {
-        const response = await fetch(new URL(`../data/${sample}.txt`, import.meta.url));
+        const response = await fetch(new URL(`../${samplePath(sample)}`, import.meta.url), { signal: ticket.signal });
         if (!response.ok) throw new Error('找不到示例文件。');
         const source = await response.text();
-        if (request === state.sourceRequest) changeDraft(source, sample, true);
+        if (dataRequest.current(ticket)) changeDraft(source, sample, sample === 'invalid_rate');
     } catch (error) {
-        if (request === state.sourceRequest) {
-            byId('sample').value = state.sample;
-            const sourceError = byId('source-error');
-            sourceError.textContent = error.message;
-            sourceError.hidden = false;
+        if (dataRequest.current(ticket)) {
+            sourceSelect.value = state.sample;
+            status.textContent = `样例载入失败，已保留原图。${error.message}`;
+            status.hidden = false;
         }
+    } finally {
+        if (dataRequest.finish(ticket)) refreshButtons();
     }
 }
 
-function displayNumber(text) {
-    const value = Number(text);
-    if (!Number.isFinite(value) || (value === 0 && !/^0(?:\.0*)?$/.test(text))) return text;
-    return Number(value.toPrecision(12)).toString();
-}
-
-function showAnalysis(reply, dag, limit, fee) {
-    if (!reply.hasCandidate) {
-        if (dag) runResult('未找到达标路线', `在所选起点、最多 ${limit} 次兑换、每笔手续费 ${fee}% 的条件下，没有超过收益阈值的回程路线。`);
-        else runResult('未检测到负环', '检测结果适用于当前图数据和浮点容差。');
-        return;
-    }
-    const names = state.graph?.currencies ?? [];
-    const name = id => names[id] ?? `#${id}`;
-    const first = name(reply.steps[0].from);
-    const path = [first, ...reply.steps.map(step => name(step.to))].join(' → ');
-    const steps = document.createElement('ol');
-    for (const { from, to, before, after, rate } of reply.steps) {
-        steps.append(textElement('li', `${displayNumber(before)} ${name(from)} × ${displayNumber(rate)} = ${displayNumber(after)} ${name(to)}`));
-    }
-    const rate = textElement('p', reply.profitPercent
-        ? `收益率 ${displayNumber(reply.profitPercent)}%`
-        : `相对收益 ${reply.profitRate}`);
-    const amount = textElement('p',
-        `最终金额 ${displayNumber(reply.finalAmount)} ${first}，利润 ${displayNumber(reply.profit)} ${first}。`);
-    const details = [rate, amount, steps];
-    if (dag) details.unshift(textElement('p', `从第 0 层到第 ${reply.steps.length} 层 · 最多 ${limit} 步 · 每笔手续费 ${fee}% · 下列汇率已扣费`));
-    if (dag) {
-        const layers = document.createElement('ol');
-        layers.className = 'layer-route';
-        [first, ...reply.steps.map(step => name(step.to))].forEach((currency, layer) => {
-            const item = document.createElement('li');
-            item.append(textElement('small', `第 ${layer} 层`), textElement('span', currency));
-            layers.append(item);
-        });
-        details.splice(1, 0, layers);
-    }
-    runResult(dag ? '限步内净收益率最高的路线' : '发现已复核的盈利闭环', dag ? `起点 ${first} · 共 ${reply.steps.length} 次兑换` : path, 'success', details);
-    state.cycle = reply.edgeIds;
-    view.setCycle(state.cycle);
-    renderEdges();
+function selectRoute(data, index) {
+    if (state.solution !== data || data.revision !== state.revision || isDirty()) return false;
+    data.selected = index;
+    const route = data.reply.routes[index];
+    renderAnalysis(result, route, data);
+    selectEdges(route.edgeIds);
+    return true;
 }
 
 async function runAction(action) {
-    if (!native || isReferenceMode() || state.activeRequest !== null) return;
-    if (action !== 'parse' && !byId('draft-dirty').hidden) {
-        runResult('请先应用图文本', '草稿编辑器里有尚未应用的修改。', 'warning');
-        return;
-    }
-    if (action !== 'parse' && !state.graph) {
-        runResult('请先修正图草稿', '可点击解析 TXT，由 C++ 模块检查原始输入。', 'warning');
-        return;
-    }
-    const dag = action === 'dag';
-    const solving = dag || action === 'analyze';
-    const limit = byId('dag-steps').value || String(state.graph?.currencies.length || 1);
-    const fee = byId('dag-fee').value;
-    const start = state.graph?.currencies.indexOf(byId('dag-start').value) ?? -1;
-    const amount = byId('amount').value.trim();
-    if (solving && !isPositiveDecimal(amount)) {
-        runResult('初始金额应为正数', '可输入整数、小数或科学计数法。', 'warning');
-        return;
-    }
-    const request = {};
-    state.activeRequest = request;
-    state.lastAction = action;
+    if (!native || isReferenceMode() || engineRequest.kind || dataRequest.kind) return;
+    const solving = ['dag', 'analyze', 'search'].includes(action);
+    if (action !== 'parse' && (!requireAppliedDraft() || !state.graph)) return;
+    let options;
     if (solving) {
-        state.cycle = [];
-        view.setCycle([]);
-        renderEdges();
+        invalidateSolution();
+        try {
+            options = parameters(action, state.graph, {
+                amount: byId('amount').value, start: byId('dag-start').value,
+                steps: byId('dag-steps').value, fee: byId('dag-fee').value,
+            });
+        } catch (error) {
+            renderResult(result, '请检查参数', error.message, 'warning');
+            return;
+        }
+        renderResult(result, '正在计算', '使用当前图和参数，请稍候。');
+    } else {
+        diagnostic.dataset.pending = 'true';
+        diagnostic.dataset.error = 'false';
+        diagnostic.textContent = '正在检查…';
     }
+    const label = sourceSelect.selectedOptions[0]?.textContent ?? '自定义图';
+    const ticket = engineRequest.begin(action);
     refreshButtons();
-    runResult('正在调用 C++ 模块', '请稍候。');
+    const warn = (title, message) => {
+        if (solving) renderResult(result, title, message, 'warning');
+        else {
+            diagnostic.dataset.error = 'true';
+            diagnostic.textContent = `${title}。${message}`;
+        }
+    };
     try {
-        const query = solving ? `?amount=${encodeURIComponent(amount)}` : '';
-        const response = await fetch(`./api/${action}${query}`, {
-            method: 'POST',
-            headers: { 'Content-Type': 'text/plain; charset=utf-8' },
-            body: action === 'parse'
-                ? (byId('draft-dirty').hidden ? state.source : byId('draft').value)
-                : (dag ? `${start} ${limit} ${fee}\n` : '') + serializeSnapshot(state.graph),
-        });
-        const reply = await response.json();
-        if (state.activeRequest !== request) return;
-
-        if (reply.status === 'NotImplemented') {
-            runResult(`模块 ${reply.stage} 待填写`, 'C++ 程序已接通。填写该模块后重新编译，即可继续联调。', 'warning');
-        } else if (reply.status !== 'Ok') {
-            const [title, copy] = statusCopy[reply.status] ?? statusCopy.EngineError;
-            runResult(title, copy, 'warning');
+        const body = action === 'parse' ? (isDirty() ? draft.value : state.source)
+            : (options && action !== 'analyze' ? `${options.start} ${options.steps} ${options.fee}\n` : '') + serializeSnapshot(state.graph);
+        const reply = await post(action, body, ticket.signal, options?.amount);
+        if (!engineRequest.current(ticket)) return;
+        if (reply.status !== 'Ok') {
+            warn(...apiError(reply));
         } else if (solving) {
-            showAnalysis(reply, dag, limit, fee);
+            const data = { options, reply, names: state.graph.currencies, source: state.source,
+                label, revision: state.revision };
+            state.solution = data;
+            if (action === 'search') {
+                renderRoutes(routes, result, data, index => selectRoute(data, index));
+            } else {
+                renderAnalysis(result, reply, data);
+                if (reply.hasCandidate) selectEdges(reply.edgeIds);
+            }
         } else if (action === 'weights') {
             state.weights = reply.weights;
             renderEdges();
-            runResult('权重已生成', `下方兑换边表显示 ${reply.weights.length} 条 −ln(汇率) 权重。`, 'success');
-        } else if (action === 'parse') {
-            runResult('C++ 校验通过', '当前图文本已通过解析模块的完整检查。', 'success');
+            diagnostic.textContent = `权重已生成，汇率列表显示 ${reply.weights.length} 条 −ln(汇率)。`;
         } else {
-            runResult('图结构校验通过', '当前图已通过 C++ 模块 A4 的结构检查。', 'success');
+            diagnostic.textContent = action === 'parse' ? 'C++ 校验通过，当前图文本可解析。' : '图结构校验通过。';
         }
     } catch {
-        if (state.activeRequest === request) {
-            runResult('无法连接本地服务', '请确认服务正在运行。', 'warning');
+        if (engineRequest.current(ticket)) {
+            if (solving) state.solution = null;
+            warn('无法完成请求', '请确认本地服务和计算程序正在运行。');
         }
     } finally {
-        if (state.activeRequest === request) {
-            state.activeRequest = null;
+        if (engineRequest.finish(ticket)) {
+            diagnostic.dataset.pending = 'false';
             refreshButtons();
         }
     }
 }
 
+byId('search-routes').addEventListener('click', () => {
+    byId('solver').value = 'dag';
+    byId('run-form').dispatchEvent(new Event('input'));
+    if (byId('run-form').reportValidity()) void runAction('search');
+});
 byId('sample').addEventListener('change', event => {
     if (requireAppliedDraft()) {
         void loadSample(event.target.value);
@@ -516,18 +655,25 @@ byId('run-form').addEventListener('submit', event => {
     event.preventDefault();
     void runAction(byId('solver').value);
 });
-byId('run-form').addEventListener('input', () => {
-    const dag = byId('solver').value === 'dag';
-    byId('dag-options').hidden = !dag;
-    for (const field of byId('dag-options').querySelectorAll('input, select')) field.disabled = !dag;
-    if (!['dag', 'analyze'].includes(state.lastAction)) return;
-    state.lastAction = null;
-    state.activeRequest = null;
-    state.cycle = [];
-    view.setCycle([]);
+byId('run-form').addEventListener('invalid', event => {
+    const options = event.target.closest('details');
+    if (options) options.open = true;
+}, true);
+function onParametersChanged() {
+    refreshParameters();
+    invalidateSolution();
+}
+byId('run-form').addEventListener('input', onParametersChanged);
+byId('run-form').addEventListener('change', onParametersChanged);
+byId('cycle-only').addEventListener('click', () => {
+    if (!state.cycle.length) return;
+    state.onlyCycle = !state.onlyCycle;
+    state.page = 0;
+    if (state.onlyCycle) byId('edge-search').value = '';
     renderEdges();
-    blankResult();
-    refreshButtons();
+});
+byId('rate-form').addEventListener('input', () => {
+    if (dataRequest.kind === 'edit') cancelData();
 });
 for (const action of ['parse', 'validate', 'weights']) {
     byId(action).addEventListener('click', () => void runAction(action));
@@ -540,7 +686,7 @@ byId('rename-form').addEventListener('submit', event => {
     if (!requireAppliedDraft() || !state.graph) return;
     const old = byId('rename-from').value;
     const name = byId('rename-to').value.trim();
-    if (!name || /\s/u.test(name) || state.graph.currencies.includes(name)) {
+    if (!validCurrency(name) || state.graph.currencies.includes(name)) {
         editorMessage('请输入未使用且不含空白的新名称。', true);
         return;
     }
@@ -561,11 +707,13 @@ byId('next').addEventListener('click', () => {
     state.page += 1;
     renderEdges();
 });
-byId('draft').addEventListener('input', event => {
-    state.sourceRequest += 1;
-    byId('sample').value = state.sample;
-    setDraftDirty(event.target.value !== state.source.replace(/\r\n?/gu, '\n'));
-    clearParseResult();
+draft.addEventListener('input', () => {
+    cancelData();
+    byId('source-error').hidden = true;
+    setDraftDirty(draft.value !== state.source.replace(/\r\n?/gu, '\n'));
+    diagnostic.textContent = '';
+    editorMessage();
+    invalidateSolution();
 });
 
 byId('apply-draft').addEventListener('click', async () => {
@@ -579,7 +727,9 @@ byId('apply-draft').addEventListener('click', async () => {
 byId('discard-draft').addEventListener('click', () => {
     byId('draft').value = state.source;
     setDraftDirty(false);
-    clearParseResult();
+    cancelData();
+    diagnostic.textContent = '';
+    invalidateSolution();
     editorMessage('已恢复应用前的图文本。');
 });
 byId('currency-form').addEventListener('submit', event => {
@@ -590,7 +740,7 @@ byId('currency-form').addEventListener('submit', event => {
         editorMessage('请先修正草稿格式，或新建空图。', true);
         return;
     }
-    if (!name || /\s/u.test(name)) {
+    if (!validCurrency(name)) {
         editorMessage('币种名称不能为空或包含空白。', true);
         return;
     }
@@ -636,63 +786,151 @@ byId('import-file-button').addEventListener('click', () => {
     if (requireAppliedDraft()) byId('import-file').click();
 });
 byId('import-file').addEventListener('change', async event => {
-    const file = event.target.files[0];
+    const files = Array.from(event.target.files);
     event.target.value = '';
-    if (!file) return;
-    const request = ++state.sourceRequest;
+    if (!files.length || !requireAppliedDraft() || isReferenceMode()) return;
+    const ticket = beginData('batch');
+    const panel = byId('batch-status');
+    const message = byId('batch-message');
+    panel.hidden = false;
+    message.textContent = `正在校验 ${files.length} 个文件…`;
     try {
-        if (file.size > maxDraftBytes) throw new Error('草稿不能超过 2 MB。');
-        const source = await file.text();
-        if (request === state.sourceRequest) {
-            if (!await applyUserText(source, request)) return;
-            editorMessage(`已导入 ${file.name} 到草稿。`);
+        const { entries, failures } = await readBatch(files, validateSource, maxDatasets - importedDatasets.size, ticket.signal);
+        if (!dataRequest.current(ticket)) return;
+        const ids = [];
+        for (const entry of entries) {
+            const id = `imported-${nextDatasetId++}`;
+            importedDatasets.set(id, entry);
+            byId('imported-datasets').append(new Option(`${entry.name}（${nextDatasetId - 1}）`, id));
+            ids.push(id);
         }
+        dataRequest.finish(ticket);
+        if (ids.length) changeDraft(entries[0].source, ids[0]);
+        message.replaceChildren(textElement('strong', `导入成功 ${entries.length} 个，失败 ${failures.length} 个。`));
+        if (entries.length) message.append(textElement('p', '在“数据来源”切换，文件不会合并。临时列表仅在本页面有效。'));
+        else message.append(textElement('p', '未替换当前图。'));
+        for (const failure of failures) message.append(textElement('p', `${failure.name}：${failure.error}`, 'warning'));
+        if (!native) message.append(textElement('p', '预览模式只检查文本格式，尚未经过原生数值校验。'));
     } catch (error) {
-        if (request === state.sourceRequest) editorMessage(error.message, true);
+        if (dataRequest.current(ticket)) {
+            message.textContent = error.message;
+            editorMessage(error.message, true);
+        }
+    } finally {
+        dataRequest.finish(ticket);
+        refreshButtons();
+    }
+});
+
+byId('keep-import').addEventListener('click', () => {
+    if (!requireAppliedDraft() || !importedDatasets.has(state.sample)) return;
+    if (state.customSource !== null && state.customSource !== state.source
+        && !window.confirm('保存后会替换上一次自定义草稿。继续保存吗？')) return;
+    changeDraft(state.source);
+    byId('batch-message').textContent = byId('storage-notice').hidden
+        ? '已保存为自定义草稿，可以刷新后恢复。' : '暂存于内存，请立即导出数据。';
+});
+byId('clear-imports').addEventListener('click', () => {
+    if (!requireAppliedDraft() || !importedDatasets.size) return;
+    const keep = importedDatasets.get(state.sample);
+    const prompt = keep ? '将移除当前图以外的临时导入记录，保留当前图和已有自定义草稿。继续吗？'
+        : '将移除所有临时导入记录，保留当前图和已有自定义草稿。继续吗？';
+    if (!window.confirm(prompt)) return;
+    cancelData();
+    for (const option of Array.from(byId('imported-datasets').children)) {
+        if (option.value === state.sample) continue;
+        importedDatasets.delete(option.value);
+        option.remove();
+    }
+    if (state.removal?.sample.startsWith('imported-') && !importedDatasets.has(state.removal.sample)) {
+        state.removal = null;
+        byId('undo-removal').hidden = true;
+    }
+    byId('batch-message').textContent = keep ? '已保留当前图，其余临时记录已清理。' : '已清理临时导入列表。';
+    refreshButtons();
+});
+byId('close-batch').addEventListener('click', () => {
+    byId('batch-status').hidden = true;
+    refreshButtons();
+});
+byId('show-imports').addEventListener('click', () => {
+    byId('batch-status').hidden = false;
+    refreshButtons();
+    byId('batch-status').scrollIntoView({ block: 'nearest' });
+});
+
+function downloadBlob(filename, blob) {
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = filename;
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+function downloadText(filename, text) {
+    downloadBlob(filename, new Blob([text], { type: 'text/plain;charset=utf-8' }));
+}
+byId('export-figure').addEventListener('click', async () => {
+    const data = state.solution;
+    if (!data || isDirty()) return;
+    const selected = data.selected;
+    const status = byId('output-message');
+    status.hidden = true;
+    try {
+        const image = makeResultImage(view.snapshot(), data, state.graph.edges.length);
+        const png = await new Promise(resolve => image.toBlob(resolve, 'image/png'));
+        if (!png) throw new Error('PNG unavailable');
+        if (data !== state.solution || selected !== data.selected || isDirty()) return;
+        downloadBlob(`arbitrage-${data.options.method}.png`, png);
+    } catch {
+        if (data === state.solution) {
+            status.hidden = false;
+            status.textContent = '图片生成失败，请尝试导出计算记录。';
+        }
     }
 });
 byId('download').addEventListener('click', () => {
     if (isReferenceMode() && !state.referenceSnapshot) return;
-    if (!byId('draft-dirty').hidden) {
-        editorMessage('请先应用图文本，再下载草稿。', true);
-        return;
-    }
-    const blob = new Blob([state.source], { type: 'text/plain;charset=utf-8' });
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement('a');
-    link.href = url;
-    link.download = isReferenceMode() ? `reference-rates-${state.referenceSnapshot.date}.txt` : 'exchange-graph.txt';
-    link.click();
-    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    if (requireAppliedDraft()) downloadText(isReferenceMode() ? `reference-rates-${state.referenceSnapshot.date}.txt` : 'exchange-graph.txt', state.source);
+});
+byId('export-result').addEventListener('click', () => {
+    if (!state.solution || state.solution.revision !== state.revision || isDirty()) return;
+    downloadText('arbitrage-report.txt', reportText(state.solution));
 });
 
-byId('runtime-tag').textContent = native ? '本地 C++ 接口' : '网页预览';
-byId('reference-option').hidden = !native;
-byId('reference-option').disabled = !native;
+byId('runtime-tag').textContent = native ? '本地 C++ 引擎' : '网页预览';
+byId('runtime-tag').dataset.ready = String(native);
+byId('reference-option').hidden = runtime === 'static';
+byId('reference-option').disabled = runtime === 'static';
+if (!native) {
+    const notice = byId('runtime-notice');
+    notice.hidden = false;
+    notice.textContent = runtime === 'unbuilt'
+        ? '当前缺少计算引擎。请在项目根目录执行 npm run build，完成后刷新本页。'
+        : '静态预览仅支持图编辑。运行本地服务后可使用检测和数值校验。';
+}
 let savedDraft = null;
 try {
-    savedDraft = localStorage.getItem(draftKey);
-    if (savedDraft !== null) {
-        if (parseDraft(savedDraft).currencies.length > 0) {
-            changeDraft(savedDraft);
-        } else {
-            // Keep an intentionally empty draft available without opening a blank network.
-            state.customSource = savedDraft;
-            savedDraft = null;
-        }
+    const value = localStorage.getItem(draftKey);
+    if (value !== null) {
+        const graph = parseDraft(value);
+        state.customSource = value;
+        if (graph.currencies.length) savedDraft = value;
     }
 } catch {
-    savedDraft = null;
+    byId('storage-notice').hidden = false;
+    byId('storage-notice').textContent = '没有读取到有效的已保存草稿。当前使用示例图，请导出重要数据。';
 }
-if (native && new URLSearchParams(window.location.search).get('rates') === 'online') {
+if (runtime !== 'static' && new URLSearchParams(window.location.search).get('rates') === 'online') {
     void loadSample(referenceMode);
-} else if (savedDraft === null) {
-    byId('draft').value = state.source;
-    byId('sample-note').hidden = true;
-    view.setGraph(none);
-    blankResult();
+} else if (savedDraft !== null) {
+    changeDraft(savedDraft);
+} else {
+    draft.value = state.source;
+    view.setGraph(none, '正在载入汇率图…');
     fillCurrencies();
-    refreshButtons();
     renderEdges();
-    void loadSample('network_demo');
+    refreshParameters();
+    refreshButtons();
+    void loadSample('network_routes');
 }

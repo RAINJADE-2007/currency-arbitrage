@@ -70,7 +70,9 @@ struct PendingFile {
 #endif
         do {
             path = nativePath(target + ".tmp." + std::to_string(pid) + "." + std::to_string(sequence++));
-#ifdef _WIN32
+#if defined(_MSC_VER)
+            _wfopen_s(&file, path.c_str(), L"wbx");
+#elif defined(_WIN32)
             file = _wfopen(path.c_str(), L"wbx");
 #else
             file = std::fopen(path.c_str(), "wbx");
@@ -109,12 +111,19 @@ struct PendingFile {
 }
 
 Status parseGraph(std::istream& input, ExchangeGraph& graph) {
+    // Windows 文本工具常给 UTF-8 文件加 BOM。只接受文件开头的完整标记。
+    if (input.peek() == 0xef) {
+        input.get();
+        if (input.get() != 0xbb || input.get() != 0xbf) return readError(input);
+    }
     ExchangeGraph next;
     int n, m;
     Status status = readCount(input, MAX_CURRENCIES, n);
     if (status != Status::Ok) return status;
     status = readCount(input, MAX_RATES, m);
     if (status != Status::Ok) return status;
+    next.currencies.reserve(n);
+    next.index.reserve(n);
     for (int i = 0; i < n; ++i) {
         std::string name;
         if (!(input >> name)) return readError(input);

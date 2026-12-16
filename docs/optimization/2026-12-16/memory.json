@@ -1,0 +1,181 @@
+{
+  "started_at": "2026-12-16T18:34:57.000726+08:00",
+  "platform": "Windows-11-10.0.26300-SP0",
+  "python": "3.13.5 | packaged by Anaconda, Inc. | (main, Jun 12 2025, 16:37:03) [MSC v.1929 64 bit (AMD64)]",
+  "script_sha256": "e5ba4a5c0db8a9182b9faf3bf542387aceb18d47a2a713f173c129dd08e85e11",
+  "inputs_sha256": "822b12bb7cd62dfa8d296dde51ed6f8f4aa960ecdca1fbb9d94edfeca6e0cdab",
+  "method": "Median of the per-process PeakWorkingSetSize in bytes from Windows K32GetProcessMemoryInfo. New child for each measurement, alternating order. Includes executable pages, runtime, parsing, solving and serialization. Excludes parent process, HTTP server and browser. Not heap allocation.",
+  "rounds": 7,
+  "binary_sha256": {
+    "before_o2": "4bf65664f91045eee5707abec5c0b4550fbdbd7ced8ca0a0acc10e599e506281",
+    "after": "675c5804db2c1632cb2f763d75af7cbebf5d5c9a53bf7d36f739ccb6e8c8041d"
+  },
+  "cases": [
+    {
+      "case": "routes",
+      "action": "search",
+      "input_sha256": "d5d121d80e45ca9072a29c859b052767ed2825f4df4f04fe13ba1cd4fcaad3d7",
+      "n": 19,
+      "m": 43,
+      "start": -1,
+      "K": 19,
+      "raw_bytes": {
+        "before_o2": [
+          5509120,
+          5513216,
+          5513216,
+          5509120,
+          5509120,
+          5513216,
+          5505024
+        ],
+        "after": [
+          5521408,
+          5521408,
+          5521408,
+          5517312,
+          5521408,
+          5517312,
+          5521408
+        ]
+      },
+      "median_bytes": {
+        "before_o2": 5509120,
+        "after": 5521408
+      }
+    },
+    {
+      "case": "dense_search",
+      "action": "search",
+      "input_sha256": "bbbcd22c19647e3346b0088cf483727d7ff9c6423ac3d732ccc2481d40d406c3",
+      "n": 10,
+      "m": 90,
+      "start": -1,
+      "K": 10,
+      "raw_bytes": {
+        "before_o2": [
+          5550080,
+          5554176,
+          5550080,
+          5554176,
+          5554176,
+          5550080,
+          5554176
+        ],
+        "after": [
+          5529600,
+          5533696,
+          5533696,
+          5529600,
+          5529600,
+          5533696,
+          5533696
+        ]
+      },
+      "median_bytes": {
+        "before_o2": 5554176,
+        "after": 5533696
+      }
+    },
+    {
+      "case": "mixed_single",
+      "action": "dag",
+      "input_sha256": "99f85ab1ba0aa8a08a4f667b39b113b3d09e6526a399c1270e79b4a629680965",
+      "n": 100,
+      "m": 9900,
+      "start": 73,
+      "K": 100,
+      "raw_bytes": {
+        "before_o2": [
+          6586368,
+          6586368,
+          6586368,
+          6586368,
+          6590464,
+          6590464,
+          6590464
+        ],
+        "after": [
+          6639616,
+          6635520,
+          6635520,
+          6635520,
+          6635520,
+          6639616,
+          6635520
+        ]
+      },
+      "median_bytes": {
+        "before_o2": 6586368,
+        "after": 6635520
+      }
+    },
+    {
+      "case": "mixed_all",
+      "action": "dag",
+      "input_sha256": "be4b74cbd60fdad4190da79b252566f30e29c833320278444de044d59691826e",
+      "n": 100,
+      "m": 9900,
+      "start": -1,
+      "K": 100,
+      "raw_bytes": {
+        "before_o2": [
+          6590464,
+          6590464,
+          6590464,
+          6586368,
+          6590464,
+          6590464,
+          6590464
+        ],
+        "after": [
+          6639616,
+          6639616,
+          6635520,
+          6639616,
+          6635520,
+          6639616,
+          6631424
+        ]
+      },
+      "median_bytes": {
+        "before_o2": 6590464,
+        "after": 6639616
+      }
+    },
+    {
+      "case": "mixed_loss",
+      "action": "dag",
+      "input_sha256": "40c0982a7b4449c2383ebdc4df481ba6bcdc7241df5121e1f9b61cbced12970c",
+      "n": 100,
+      "m": 9900,
+      "start": -1,
+      "K": 100,
+      "raw_bytes": {
+        "before_o2": [
+          6275072,
+          6279168,
+          6279168,
+          6279168,
+          6279168,
+          6275072,
+          6275072
+        ],
+        "after": [
+          6631424,
+          6631424,
+          6627328,
+          6627328,
+          6631424,
+          6631424,
+          6627328
+        ]
+      },
+      "median_bytes": {
+        "before_o2": 6279168,
+        "after": 6631424
+      }
+    }
+  ],
+  "finished_at": "2026-12-16T18:35:24.649447+08:00"
+}

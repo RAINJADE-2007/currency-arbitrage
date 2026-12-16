@@ -33,16 +33,33 @@ function drawArrow(context, from, to, length) {
     context.fill();
 }
 
-function drawRate(context, text, x, y, color, occupied) {
+function drawRate(context, text, x, y, color, normal, occupied, bounds) {
     const label = text.length > 18 ? `${text.slice(0, 15)}…` : text;
     context.font = '600 12px Consolas, monospace';
     context.textAlign = 'center';
     context.textBaseline = 'middle';
     const half = context.measureText(label).width / 2 + 7;
-    if (occupied.some(other => Math.abs(other.x - x) < other.half + half + 3 && Math.abs(other.y - y) < 24)) return;
-    occupied.push({ x, y, half });
-    context.fillStyle = '#0f1a29';
+    // 双向汇率沿各自曲线的外侧排布。标注移动后用短线连回原边，不遮挡币种或已有报价。
+    const shift = [0, 14, 28, 42, 56, 70].find(delta => {
+        const cx = x + normal.x * delta;
+        const cy = y + normal.y * delta;
+        return cx - half >= bounds.left && cx + half <= bounds.right && cy - 12 >= bounds.top
+            && cy + 12 <= bounds.bottom && !occupied.some(other =>
+                Math.abs(other.x - cx) < other.half + half + 3 && Math.abs(other.y - cy) < other.height + 14);
+    });
+    if (shift === undefined) return;
     context.strokeStyle = color;
+    context.lineWidth = 1;
+    if (shift) {
+        context.beginPath();
+        context.moveTo(x, y);
+        x += normal.x * shift;
+        y += normal.y * shift;
+        context.lineTo(x, y);
+        context.stroke();
+    }
+    occupied.push({ x, y, half, height: 11 });
+    context.fillStyle = '#0f1a29';
     context.beginPath();
     context.roundRect(x - half, y - 11, half * 2, 22, 6);
     context.fill();
@@ -52,11 +69,11 @@ function drawRate(context, text, x, y, color, occupied) {
 }
 
 export function createGraphView(canvas, empty, onFocus = () => {}) {
-    const context = canvas.getContext('2d');
     const emptyGraph = { currencies: [], edges: [] };
     let graph = emptyGraph;
     let links = [];
     let degree = [];
+    let background = null;
     let cycle = new Set();
     let rateChanges = new Map();
     let rateTimer = null;
@@ -88,7 +105,7 @@ export function createGraphView(canvas, empty, onFocus = () => {}) {
         return placement;
     }
 
-    function drawLink(link, color, emphasis, label, direction = 0) {
+    function drawLink(context, link, color, emphasis, label, direction = 0) {
         const { points, radii } = placement;
         const { fromIndex, toIndex, paired, rate } = link;
         const from = points[fromIndex];
@@ -99,6 +116,7 @@ export function createGraphView(canvas, empty, onFocus = () => {}) {
         context.lineWidth = direction ? 3.2 : emphasis ? 2.25 : 1.25;
         context.beginPath();
         let labelPoint;
+        let normal = { x: 0, y: -1 };
         if (fromIndex === toIndex) {
             const loop = Math.max(11, fromRadius * .73);
             const center = { x: from.x, y: from.y - fromRadius - loop + 3 };
@@ -113,6 +131,7 @@ export function createGraphView(canvas, empty, onFocus = () => {}) {
             labelPoint = { x: center.x, y: center.y - loop - 6 };
         } else {
             const length = Math.hypot(to.x - from.x, to.y - from.y) || 1;
+            normal = { x: (from.y - to.y) / length, y: (to.x - from.x) / length };
             const side = paired ? Math.min(48, length * .19) : 0;
             const control = {
                 x: (from.x + to.x) / 2 - (to.y - from.y) * side / length,
@@ -128,17 +147,19 @@ export function createGraphView(canvas, empty, onFocus = () => {}) {
                 y: .25 * start.y + .5 * control.y + .25 * end.y };
         }
         const marker = direction > 0 ? '↑ ' : direction < 0 ? '↓ ' : '';
-        return label ? [marker + rate, labelPoint.x, labelPoint.y, color] : null;
+        return label ? [marker + rate, labelPoint.x, labelPoint.y, color, normal] : null;
     }
 
-    function draw() {
-        pending = false;
-        const density = Math.min(window.devicePixelRatio || 1, 2);
+    function paint(target, density, hover) {
+        const context = target.getContext('2d');
         const { width, height, points, radii } = currentLayout();
-        canvas.width = Math.round(width * density);
-        canvas.height = Math.round(height * density);
         if (!context || width === 0 || height === 0) return;
+        // 指针移动时复用像素缓冲区，避免每帧重设宽高引起画布重分配。
+        const pixelWidth = Math.round(width * density), pixelHeight = Math.round(height * density);
+        if (target.width !== pixelWidth) target.width = pixelWidth;
+        if (target.height !== pixelHeight) target.height = pixelHeight;
         context.setTransform(density, 0, 0, density, 0, 0);
+        context.clearRect(0, 0, width, height);
         context.translate(width / 2 + offsetX, height / 2 + offsetY);
         context.scale(scale, scale);
         context.translate(-width / 2, -height / 2);
@@ -149,7 +170,7 @@ export function createGraphView(canvas, empty, onFocus = () => {}) {
         const profitableLinks = [];
         const changedLinks = [];
         const baseLabels = [];
-        const active = focused || graph.currencies[hovered] || '';
+        const active = focused || graph.currencies[hover] || '';
         const showBaseRates = !active && (links.length <= 12 || (links.length <= 50 && scale > 1.65));
         links.forEach((link, index) => {
             const followsFocus = link.from === active || link.to === active;
@@ -167,20 +188,24 @@ export function createGraphView(canvas, empty, onFocus = () => {}) {
             } else if (followsFocus) {
                 focusedLinks.push(link);
             } else {
+                if (background && !background.has(index)) return;
                 context.globalAlpha = active || cycle.size ? .08 : links.length > 150 ? .16 : links.length > 12 ? .32 : .8;
-                const label = drawLink(link, colors.edge, false, showBaseRates);
+                const label = drawLink(context, link, colors.edge, false, showBaseRates);
                 if (label) baseLabels.push(label);
             }
         });
         context.globalAlpha = 1;
         const focusLabels = focusedLinks.map((link, index) =>
-            drawLink(link, link.from === active ? colors.outgoing : colors.incoming, true, index < 16));
-        const profitLabels = profitableLinks.map((link, index) => drawLink(link, colors.profit, true, index < 16));
+            drawLink(context, link, link.from === active ? colors.outgoing : colors.incoming, true, index < 16));
+        const profitLabels = profitableLinks.map((link, index) => drawLink(context, link, colors.profit, true, index < 16));
         const changeLabels = changedLinks.map(({ link, direction }) =>
-            drawLink(link, direction > 0 ? colors.rateUp : colors.rateDown, true, true, direction));
-        const occupied = points.map((point, index) => ({ ...point, half: radii[index] + 8 }));
+            drawLink(context, link, direction > 0 ? colors.rateUp : colors.rateDown, true, true, direction));
+        const left = width / 2 - (width / 2 + offsetX) / scale;
+        const top = height / 2 - (height / 2 + offsetY) / scale;
+        const bounds = { left, top, right: left + width / scale, bottom: top + height / scale };
+        const occupied = points.map((p, i) => ({ ...p, half: radii[i], height: radii[i] }));
         for (const label of [...changeLabels, ...profitLabels, ...focusLabels, ...baseLabels]) {
-            if (label) drawRate(context, ...label, occupied);
+            if (label) drawRate(context, ...label, occupied, bounds);
         }
 
         graph.currencies.forEach((name, index) => {
@@ -191,10 +216,10 @@ export function createGraphView(canvas, empty, onFocus = () => {}) {
             const profitable = profitableNodes.has(index);
             const hub = degree[index] >= 7;
             context.globalAlpha = active && !selected && !related && !profitable ? .34 : 1;
-            context.strokeStyle = profitable ? colors.profit : selected || index === hovered ? '#ccffff' : colors.border;
+            context.strokeStyle = profitable ? colors.profit : selected || index === hover ? '#ccffff' : colors.border;
             context.fillStyle = selected ? '#236170' : hub ? '#194c65' : colors.node;
             context.lineWidth = selected || profitable ? 2.7 : 1.35;
-            if (selected || index === hovered) {
+            if (selected || index === hover) {
                 context.shadowColor = '#6ae5df7c';
                 context.shadowBlur = selected ? 23 : 12;
             }
@@ -203,7 +228,7 @@ export function createGraphView(canvas, empty, onFocus = () => {}) {
             context.fill();
             context.stroke();
             context.shadowBlur = 0;
-            if (graph.currencies.length <= 42 || selected || related || profitable || index === hovered || scale >= 1.8) {
+            if (graph.currencies.length <= 42 || selected || related || profitable || index === hover || scale >= 1.8) {
                 const label = [...name];
                 const abbreviated = label.length > 5 ? `${label.slice(0, 4).join('')}…` : name;
                 context.font = `700 ${Math.min(14, radius * .78)}px system-ui, sans-serif`;
@@ -214,6 +239,18 @@ export function createGraphView(canvas, empty, onFocus = () => {}) {
             }
         });
         context.globalAlpha = 1;
+    }
+
+    function draw() {
+        pending = false;
+        paint(canvas, Math.min(window.devicePixelRatio || 1, 2), hovered);
+    }
+
+    // 使用相同的节点位置、焦点、缩放和高亮重新绘制，忽略鼠标经过产生的临时高亮。
+    function snapshot() {
+        const output = document.createElement('canvas');
+        paint(output, Math.min(4, Math.max(2, 2300 / Math.max(1, canvas.clientWidth))), -1);
+        return output;
     }
 
     function redraw() {
@@ -321,7 +358,9 @@ export function createGraphView(canvas, empty, onFocus = () => {}) {
         redraw();
     }, { passive: false });
 
-    function setGraph(next, error) {
+    function setGraph(next, error, preserveLayout = false) {
+        const keep = preserveLayout && next && graph.currencies.length === next.currencies.length
+            && graph.currencies.every((name, index) => name === next.currencies[index]);
         graph = next ?? emptyGraph;
         clearRateChanges();
         cycle = new Set();
@@ -338,9 +377,23 @@ export function createGraphView(canvas, empty, onFocus = () => {}) {
             degree[toIndex] += 1;
             return { ...edge, fromIndex, toIndex, paired: pairs.has(`${edge.to} ${edge.from}`) };
         });
+        // 稠密图每个币种取若干代表性转出边，始终保留聚焦边和解路径。
+        // 仅简化画布背景，数据表和原生算法始终收到全量边。
+        background = null;
+        if (links.length > 500) {
+            background = new Set();
+            const outgoing = graph.currencies.map(() => []);
+            links.forEach(({ fromIndex }, index) => outgoing[fromIndex].push(index));
+            const quota = Math.floor(500 / graph.currencies.length);
+            for (const indices of outgoing) {
+                const take = Math.min(quota, indices.length);
+                for (let i = 0; i < take; ++i) background.add(indices[Math.floor(i * indices.length / take)]);
+            }
+        }
         empty.hidden = graph.currencies.length > 0;
         empty.textContent = error || '添加币种或导入草稿以查看有向图。';
-        reset();
+        if (keep) redraw();
+        else reset();
     }
 
     function updateRates(nextGraph) {
@@ -381,6 +434,7 @@ export function createGraphView(canvas, empty, onFocus = () => {}) {
 
     return {
         setGraph,
+        snapshot,
         updateRates,
         setCycle(edgeIds) {
             cycle = new Set(edgeIds);

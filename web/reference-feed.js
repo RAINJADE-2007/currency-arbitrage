@@ -1,7 +1,7 @@
 const checkInterval = 60_000;
 const requestTimeout = 12_000;
 
-export function createReferenceFeed({ onChecking, onSnapshot, onFailure }) {
+export function createReferenceFeed({ onChecking, onSnapshot, onFailure, requestRates = fetch }) {
     let active = false;
     let nextCheck;
     let current = null;
@@ -14,7 +14,7 @@ export function createReferenceFeed({ onChecking, onSnapshot, onFailure }) {
         const timeout = setTimeout(() => request.abort(), requestTimeout);
         onChecking();
         try {
-            const response = await fetch('./api/reference-rates', { signal: request.signal });
+            const response = await requestRates('./api/reference-rates', { signal: request.signal });
             if (!response.ok) throw new Error('Reference rates are unavailable');
             const snapshot = await response.json();
             if (!snapshot || snapshot.status !== 'Ok' || !/^\d{4}-\d{2}-\d{2}$/u.test(snapshot.date)

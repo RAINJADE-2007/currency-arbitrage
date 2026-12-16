@@ -1,4 +1,4 @@
-#include "arbitrage.h"
+#include "solver_internal.h"
 
 #include <algorithm>
 #include <cmath>
@@ -41,10 +41,16 @@ Status evaluateCycle(const ExchangeGraph& graph, const ExchangeCycle& cycle,
                      long double initialAmount, ArbitrageReport& report) {
     const Status status = validateGraph(graph);
     if (status != Status::Ok) return status;
+    return arbitrage_detail::evaluateVerifiedCycle(graph, cycle, initialAmount, report);
+}
+
+Status arbitrage_detail::evaluateVerifiedCycle(const ExchangeGraph& graph, const ExchangeCycle& cycle,
+                                               long double initialAmount, ArbitrageReport& report) {
     if (!std::isfinite(initialAmount) || initialAmount <= 0) return Status::InvalidInput;
     if (cycle.edgeIds.empty()) return Status::InvalidCycle;
 
     ArbitrageReport next;
+    next.steps.reserve(cycle.edgeIds.size());
     int start = -1;
     int vertex = -1;
     for (int id : cycle.edgeIds) {

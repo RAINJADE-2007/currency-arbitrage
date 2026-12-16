@@ -1,0 +1,125 @@
+{
+  "bridge_sha256": "675c5804db2c1632cb2f763d75af7cbebf5d5c9a53bf7d36f739ccb6e8c8041d",
+  "classroom": [
+    {
+      "file": "01_small_profit.txt",
+      "start": "USD",
+      "K": 3,
+      "fee_percent": 0,
+      "expected": "100.8",
+      "reported_final": "100.800000000000000003",
+      "passed": true
+    },
+    {
+      "file": "02_no_profit.txt",
+      "start": "USD",
+      "K": 3,
+      "fee_percent": 0,
+      "expected": null,
+      "reported_final": null,
+      "passed": true
+    },
+    {
+      "file": "03_fee_sensitive.txt",
+      "start": "USD",
+      "K": 3,
+      "fee_percent": 0,
+      "expected": "103.68",
+      "reported_final": "103.68",
+      "passed": true
+    },
+    {
+      "file": "03_fee_sensitive.txt",
+      "start": "USD",
+      "K": 3,
+      "fee_percent": 2,
+      "expected": null,
+      "reported_final": null,
+      "passed": true
+    },
+    {
+      "file": "04_competing_routes.txt",
+      "start": "USD",
+      "K": 2,
+      "fee_percent": 0,
+      "expected": "100.8",
+      "reported_final": "100.800000000000000003",
+      "passed": true
+    },
+    {
+      "file": "04_competing_routes.txt",
+      "start": "USD",
+      "K": 3,
+      "fee_percent": 0,
+      "expected": "104",
+      "reported_final": "104",
+      "passed": true
+    },
+    {
+      "file": "04_competing_routes.txt",
+      "start": "USD",
+      "K": 6,
+      "fee_percent": 0,
+      "expected": "108.16",
+      "reported_final": "108.160000000000000003",
+      "passed": true
+    },
+    {
+      "file": "05_disconnected.txt",
+      "start": "USD",
+      "K": 3,
+      "fee_percent": 0,
+      "expected": null,
+      "reported_final": null,
+      "passed": true
+    },
+    {
+      "file": "05_disconnected.txt",
+      "start": "*",
+      "K": 3,
+      "fee_percent": 0,
+      "expected": "120",
+      "reported_final": "120",
+      "passed": true
+    },
+    {
+      "file": "06_step_limit.txt",
+      "start": "USD",
+      "K": 3,
+      "fee_percent": 0,
+      "expected": null,
+      "reported_final": null,
+      "passed": true
+    },
+    {
+      "file": "06_step_limit.txt",
+      "start": "USD",
+      "K": 4,
+      "fee_percent": 0,
+      "expected": "103.68",
+      "reported_final": "103.68",
+      "passed": true
+    }
+  ],
+  "random_graphs": {
+    "seed": 20261216,
+    "n_range": [
+      1,
+      5
+    ],
+    "K_range_dag_search": [
+      1,
+      6
+    ],
+    "graph_count": 100,
+    "graph_inputs_sha256": "8ffa760a68501c30839ac8c859b9a87a72b2a01d4146a5c8b9bcda55329e2ac1",
+    "calls_checked": 300,
+    "profitable_cases": {
+      "dag": 46,
+      "search": 45,
+      "analyze": 62
+    },
+    "rates": "0.65,0.80,0.92,0.98,1.00,1.01,1.10,1.25,1.40",
+    "passed": true
+  }
+}

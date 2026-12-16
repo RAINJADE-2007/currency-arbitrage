@@ -1,55 +1,73 @@
-#include "arbitrage.h"
+#include "solver_internal.h"
 
 #include <algorithm>
 #include <cmath>
 #include <limits>
 #include <utility>
 
-// 每层使用相同的报价边。只从上一层读、向下一层写，层号即拓扑序。
+namespace {
+struct Transition {
+    long double gain;
+    int to;
+    int id;
+};
+}
+
+// 第 k 层的每个改进都来自第 k-1 层。得分滚动存储，前驱按「层 × 终点」保存。
 Status solveLayeredDag(const ExchangeGraph& graph, int start, int maxSteps,
                        long double feePercent, long double amount,
                        ExchangeCycle& cycle, ArbitrageReport& report) {
-    const Status valid = validateGraph(graph);
+    using namespace arbitrage_detail;
+    PreparedGraph plan;
+    const Status valid = prepare(graph, start, maxSteps, feePercent, amount, plan);
     if (valid != Status::Ok) return valid;
     const int n = static_cast<int>(graph.currencies.size());
-    if (!n) return Status::EmptyGraph;
-    if (start < -1 || start >= n || maxSteps < 1 || maxSteps > MAX_CURRENCIES
-        || !std::isfinite(feePercent) || feePercent < 0 || feePercent >= 100
-        || !std::isfinite(amount) || amount <= 0) return Status::InvalidInput;
-
-    ExchangeGraph net = graph;
-    const long double retained = (100.0L - feePercent) / 100.0L;
-    std::vector<long double> gain;
-    for (auto& edge : net.edges) {
-        edge.rate *= retained;
-        if (edge.rate <= 0) return Status::NumericError;
-        gain.push_back(std::log(edge.rate));
-    }
-
     const long double unreachable = -std::numeric_limits<long double>::infinity();
     long double best = std::log1p(PROFIT_EPS);
     ExchangeCycle winner;
+    std::vector<long double> previous(n), next(n);
+    std::vector<int> parent((maxSteps + 1) * n, -1);
+    std::vector<std::vector<Transition>> outgoing(n);
+    int lastRoot = -1;
+    for (std::size_t id = 0; id < graph.edges.size(); ++id) {
+        const auto& edge = graph.edges[id];
+        outgoing[edge.from].push_back({plan.gain[id], edge.to, static_cast<int>(id)});
+        // 盈利回程至少有一条净倍率超过 1 的边。按最小编号去重时，起点不大于其任一端点。
+        if (plan.gain[id] > 0) lastRoot = std::max(lastRoot, std::min(edge.from, edge.to));
+    }
+
     const int first = start < 0 ? 0 : start;
-    const int end = start < 0 ? n : start + 1;
-    for (int source = first; source < end; ++source) {
-        std::vector<long double> previous(n, unreachable), next(n);
-        std::vector<std::vector<int>> parent(maxSteps + 1, std::vector<int>(n, -1));
+    const int last = start < 0 || lastRoot < 0 ? lastRoot : start;
+    std::vector<int> active;
+    active.reserve(n);
+    for (int source = first; source <= last; ++source) {
+        // 全起点的闭合游走可从最小编号重新开始，乘积不变。指定起点时允许经过更小的编号。
+        const int floor = start < 0 ? source : 0;
+        const auto back = returnDistances(plan, source, floor);
+        std::fill(previous.begin(), previous.end(), unreachable);
         previous[source] = 0;
+        active.assign(1, source);
         int bestLayer = 0;
-        for (int layer = 1; layer <= maxSteps; ++layer) {
-            std::fill(next.begin(), next.end(), unreachable);
-            bool reachable = false;
-            for (std::size_t id = 0; id < net.edges.size(); ++id) {
-                const auto& edge = net.edges[id];
-                if (previous[edge.from] == unreachable) continue;
-                const long double score = previous[edge.from] + gain[id];
-                if (score > next[edge.to]) {
-                    next[edge.to] = score;
-                    parent[layer][edge.to] = static_cast<int>(id);
-                    reachable = true;
+        for (int layer = 1; layer <= maxSteps && !active.empty(); ++layer) {
+            // previous[v] 表示至多 layer-1 步的最高得分。旧解未变的顶点已在更早层扩展过，
+            // 重走同一后缀不会更优，且可用步数更少，因而只扩展上一层严格改进的顶点。
+            next = previous;
+            int* row = parent.data() + layer * n;
+            const int remaining = std::min(n, maxSteps - layer);  // 不可达的 back 值为 n+1。
+            for (int from : active) {
+                const long double prefix = previous[from];
+                for (const auto& edge : outgoing[from]) {
+                    if (back[edge.to] > remaining) continue;
+                    const long double score = prefix + edge.gain;
+                    if (score > next[edge.to]) {
+                        next[edge.to] = score;
+                        row[edge.to] = edge.id;
+                    }
                 }
             }
-            if (!reachable) break;
+            active.clear();
+            for (int v = floor; v < n; ++v)
+                if (next[v] > previous[v]) active.push_back(v);
             if (next[source] > best) {
                 best = next[source];
                 bestLayer = layer;
@@ -57,18 +75,19 @@ Status solveLayeredDag(const ExchangeGraph& graph, int start, int maxSteps,
             previous.swap(next);
         }
         if (bestLayer) {
+            // 写入的前驱来自 active，故必有恰好 layer-1 步的有效路径，无需填充停留边。
             winner.edgeIds.resize(bestLayer);
             int vertex = source;
             for (int layer = bestLayer; layer > 0; --layer) {
-                const int id = parent[layer][vertex];
+                const int id = parent[layer * n + vertex];
                 winner.edgeIds[layer - 1] = id;
-                vertex = net.edges[id].from;
+                vertex = graph.edges[id].from;
             }
         }
     }
     ArbitrageReport result;
     if (!winner.edgeIds.empty()) {
-        const Status status = evaluateCycle(net, winner, amount, result);
+        const Status status = evaluateVerifiedCycle(plan.net, winner, amount, result);
         if (status != Status::Ok) return status;
     }
     cycle = std::move(winner);

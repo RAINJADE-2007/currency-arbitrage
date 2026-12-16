@@ -10,6 +10,8 @@
 // 命令行与网页共用核心业务接口。C++11，全部文本使用 UTF-8。
 constexpr int MAX_CURRENCIES = 100;
 constexpr int MAX_RATES = 10000;
+constexpr int MAX_ROUTE_SCANS = 50000;
+constexpr int MAX_DISPLAY_ROUTES = 30;
 constexpr long double RELAX_EPS = 1e-12L;   // 距离松弛的绝对容差
 constexpr long double PROFIT_EPS = 1e-10L;  // 最终相对收益阈值
 
@@ -67,6 +69,19 @@ struct ArbitrageReport {
     long double logGain = 0.0L;
 };
 
+struct SimpleRoute {
+    ExchangeCycle cycle;
+    ArbitrageReport report;
+};
+
+struct RouteSearchResult {
+    std::vector<SimpleRoute> routes;  // 收益率降序，收益相同按发现顺序
+    int scanned = 0;                  // 尝试的邻接边数，含被剪枝的边
+    int found = 0;                    // 在扫描范围内超过相对收益阈值的简单闭环数
+    int numericSkipped = 0;           // 尝试生成明细时超出可表示范围的次数
+    bool truncated = false;
+};
+
 // 公共约定：
 // - 所有输出参数仅在返回 Ok 时更新。
 // - 图操作失败时保留原图；只读操作不得修改图；输出参数失败时保持原值。
@@ -109,5 +124,11 @@ Status saveToFile(const ExchangeGraph& graph, const std::string& filename);
 Status solveLayeredDag(const ExchangeGraph& graph, int start, int maxSteps,
                        long double feePercent, long double amount,
                        ExchangeCycle& cycle, ArbitrageReport& report);
+
+// 叶端只允许回到起点。全起点模式用最小编号规范化同一环的旋转。
+// 仅保留预算内已发现且金额可复核的前 MAX_DISPLAY_ROUTES 条。
+Status searchSimpleCycles(const ExchangeGraph& graph, int start, int maxSteps,
+                          long double feePercent, long double amount,
+                          RouteSearchResult& result);
 
 #endif

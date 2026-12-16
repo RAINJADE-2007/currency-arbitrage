@@ -1,3 +1,22 @@
+# Match the inputs hashed by the reproducible performance experiments.
+.gitattributes text eol=lf
+CMakeLists.txt text eol=lf
+*.md text eol=lf
+*.css text eol=lf
+package.json text eol=lf
+data/**/*.txt text eol=lf
+web/index.html text eol=crlf
+*.py text eol=lf
+*.js text eol=lf
+*.mjs text eol=lf
+*.cpp text eol=lf
+*.h text eol=lf
+# These two original files already have mixed line endings in the baseline.
+src/detector.cpp -text
+tests/dag.mjs -text
+*.cmd text eol=crlf
+
 # Preserve archived evidence bytes so recorded SHA-256 values survive checkout.
 docs/acceptance/** -text -whitespace
 docs/performance/** -text -whitespace
+docs/optimization/** -text -whitespace

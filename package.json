@@ -4,8 +4,13 @@
   "type": "module",
   "scripts": {
     "build": "node web/build.js",
-    "test": "node tests/dag.mjs && node tests/runtime.mjs",
-    "start": "node web/server.js"
+    "build:release": "node web/build.js --release",
+    "build:debug": "node web/build.js --debug",
+    "test:core": "node web/build.js --tests && node tests/core.mjs",
+    "test": "node tests/dag.mjs && node tests/runtime.mjs && node tests/search-batch.mjs && node tests/workbench.mjs && node tests/engine.mjs && node tests/reference.mjs",
+    "test:all": "node web/build.js --tests && node tests/core.mjs && npm test",
+    "start": "node web/server.js",
+    "start:open": "node web/server.js --open"
   },
   "engines": {
     "node": ">=18"
