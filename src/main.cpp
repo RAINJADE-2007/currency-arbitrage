@@ -318,8 +318,16 @@ int main() {
                 }
                 ExchangeCycle cycle;
                 ArbitrageReport report;
-                if (reportStatus(solveLayeredDag(graph, start, steps, fee, amount, cycle, report), "DAG")) {
-                    if (cycle.edgeIds.empty()) std::cout << "在所选起点、步数和费率下，没有达到收益阈值的路线。\n";
+                DagDiagnostics info;
+                if (reportStatus(solveLayeredDag(graph, start, steps, fee, amount, cycle, report, &info), "DAG")) {
+                    if (cycle.edgeIds.empty()) {
+                        std::cout << "在所选起点、步数和费率下，没有达到收益阈值的路线。\n";
+                        if (!info.minimumSteps) std::cout << "所选起点不存在回程，增加步数也无法闭环。\n";
+                        else if (info.minimumSteps > steps) std::cout << "最短回程需要 " << info.minimumSteps << " 步。\n";
+                        else if (info.feeBlocked) std::cout << "同条件零手续费时有达标回程，扣费后不再达标。\n";
+                        else if (info.comparisonFailed) std::cout << "存在回程，零手续费对照超出计算范围。\n";
+                        else std::cout << "存在回程，但零手续费下也未达标。\n";
+                    }
                     else {
                         std::cout << "最优路线共 " << cycle.edgeIds.size() << " 步，逐步使用扣费后汇率。\n";
                         showReport(graph, report);

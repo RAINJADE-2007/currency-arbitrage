@@ -119,11 +119,19 @@ Status parseGraph(std::istream& input, ExchangeGraph& graph);
 Status loadFromFile(ExchangeGraph& graph, const std::string& filename);
 Status saveToFile(const ExchangeGraph& graph, const std::string& filename);
 
+// 仅在限步求解没有达标路线时填写。最短回程只描述连通性，不代表有利润。
+struct DagDiagnostics {
+    int minimumSteps = 0;  // 0 表示所选范围内不存在非空回程
+    bool feeBlocked = false;
+    bool comparisonFailed = false;
+};
+
 // start == -1 时枚举所有起点，feePercent 是每笔按兑换金额收取的手续费百分比。
 // 成功且无达标路线时 cycle 为空；steps 中的 rate 是扣费后的有效汇率。
 Status solveLayeredDag(const ExchangeGraph& graph, int start, int maxSteps,
                        long double feePercent, long double amount,
-                       ExchangeCycle& cycle, ArbitrageReport& report);
+                       ExchangeCycle& cycle, ArbitrageReport& report,
+                       DagDiagnostics* diagnostics = nullptr);
 
 // 叶端只允许回到起点。全起点模式用最小编号规范化同一环的旋转。
 // 仅保留预算内已发现且金额可复核的前 MAX_DISPLAY_ROUTES 条。

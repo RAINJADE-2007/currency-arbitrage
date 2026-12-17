@@ -6,7 +6,7 @@ import { readBatch } from '../web/batch-import.js';
 import { maxDraftBytes, parseDraft, serializeDraft, serializeSnapshot, validCurrency } from '../web/draft.js';
 import { figureContent } from '../web/result-image.js';
 import { classroom, samples, samplePath } from '../web/samples.js';
-import { createRequestSlot, parameters, reportText, displayNumber, describeSearch } from '../web/workbench.js';
+import { createRequestSlot, parameters, reportText, displayNumber, describeSearch, noReturnReason, routeSummary } from '../web/workbench.js';
 
 const text = '\uFEFF2 2\r\n元 美元\r\n元 美元 +.15\r\n美元 元 7e0\r\n';
 const graph = parseDraft(text);
@@ -85,6 +85,26 @@ function invoke(action, input) {
     assert.equal(run.status, 0, run.error?.message || run.stderr);
     return JSON.parse(run.stdout);
 }
+// CLI 和网页共用的 C++ 诊断须传递到结果图片和 TXT，且严格区分无回程与不盈利。
+function verifyDiagnosis(input, start, steps, fee, expected) {
+    const g = parseDraft(input);
+    const options = { method: 'dag', amount: '100', start, steps, fee, startName: g.currencies[start] ?? '全部币种' };
+    const reply = invoke('dag', `100\n${start} ${steps} ${fee}\n${serializeSnapshot(g)}`);
+    assert.equal(reply.status, 'Ok');
+    assert.equal(reply.hasCandidate, false);
+    const data = { options, reply, names: g.currencies, label: 'test', source: input };
+    assert.match(noReturnReason(reply, options), expected);
+    assert.match(figureContent(data).notes.join(''), expected);
+    assert.match(reportText(data), expected);
+}
+verifyDiagnosis('3 2 A B C A B 1 B A 1.2', 2, 100, 0, /不存在回程/);
+verifyDiagnosis('2 2 A B A B 0.8 B A 0.7', -1, 2, 0, /零手续费也没有/);
+verifyDiagnosis('3 3 A B C A B 1 B C 1 C A 1.05', 1, 2, 0, /需要 3 步/);
+verifyDiagnosis('3 3 A B C A B 1 B C 1 C A 1.05', -1, 3, 2, /扣费后/);
+verifyDiagnosis('1 1 A A A 0.5', 0, 1, 1, /最短回程为 1 步/);
+const repeated = invoke('dag', '100\n0 6 0\n3 3 A B C 0 1 1 1 2 1 2 0 1.064');
+assert.match(routeSummary(repeated), /3 步路线重复 2 圈，每圈净收益约 6.4%/);
+assert.match(routeSummary({edgeIds:[1,2,3,1,2,4],steps:[0,1,2,0,1,3].map(from=>({from}))}), /组合回程/);
 let classroomCount = 0;
 for (const [id, spec] of Object.entries(samples)) {
     const source = readFileSync(new URL('../' + samplePath(id), import.meta.url), 'utf8');
@@ -116,4 +136,4 @@ for (const [id, spec] of Object.entries(samples)) {
 }
 assert.equal(Object.keys(classroom).length, 6);
 assert.equal(classroomCount, 11);
-console.log('Workbench passed: 14 samples, 11 classroom settings, UTF-8, cancellation, bounds and report details.');
+console.log(`Workbench passed: ${Object.keys(samples).length} samples, ${classroomCount} classroom settings, UTF-8, cancellation, bounds and report details.`);

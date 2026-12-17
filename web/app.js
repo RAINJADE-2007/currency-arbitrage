@@ -80,7 +80,8 @@ const sourceSelect = byId('sample');
 for (const [group, options] of [['example-options', examples], ['classroom-options', classroom]]) {
     byId(group).append(...Object.entries(options).map(([id, item]) => new Option(item.label, id)));
 }
-sourceSelect.value = 'network_routes';
+const defaultSample = 'network_cross';
+sourceSelect.value = defaultSample;
 
 function editorMessage(copy = '', error = false) {
     byId('editor-message').textContent = copy;
@@ -113,7 +114,7 @@ function refreshButtons() {
     }
     byId('parse').disabled = blocked;
     byId('download').disabled = isReferenceMode() ? !state.referenceSnapshot : isDirty() || !state.graph || Boolean(dataRequest.kind);
-    byId('export-result').hidden = !state.solution || isDirty();
+    byId('export-result').hidden = !state.solution || isDirty() || Boolean(dataRequest.kind);
     byId('export-figure').hidden = byId('export-result').hidden;
     byId('run-form').setAttribute('aria-busy', String(Boolean(engineRequest.kind)));
     byId('imported-datasets').hidden = !importedDatasets.size;
@@ -132,7 +133,8 @@ function blankResult() {
 
 function selectEdges(ids) {
     state.cycle = ids;
-    state.onlyCycle = false;
+    state.onlyCycle = state.onlyCycle && ids.length > 0;
+    if (state.onlyCycle) state.page = 0;
     view.setCycle(ids);
     renderEdges();
 }
@@ -459,12 +461,35 @@ function changeDraft(source, sample = 'custom', allowInvalid = false, page = 0) 
     invalidateSolution();
 }
 
-function applyRemoval(graph, message) {
-    const undo = { source: state.source, sample: state.sample, customSource: state.customSource, page: state.page };
-    changeDraft(serializeDraft(graph), 'custom', false, state.page);
+// 所有编辑都通过同一个提交点。快照只记录最后一次成功编辑，失败不影响撤销。
+const savedControls = ['solver', 'amount', 'dag-start', 'dag-steps', 'dag-fee',
+    'focus-currency', 'edge-search', 'edge-sort'];
+function commitEdit(source, renamed) {
+    if (state.sample !== 'custom' && state.customSource && state.customSource !== state.source
+        && state.customSource !== source && parseDraft(state.customSource).currencies.length
+        && !window.confirm('编辑会覆盖已有的本机草稿。可先切到自定义草稿导出备份。继续编辑吗？')) return false;
+    const controls = Object.fromEntries(savedControls.map(id => [id, byId(id).value]));
+    const undo = { source: state.source, sample: state.sample, customSource: state.customSource, page: state.page, controls };
+    changeDraft(source, 'custom', false, state.page);
+    const updated = name => renamed && name === renamed.old ? renamed.name : name;
+    const start = updated(controls['dag-start']);
+    if (state.graph.currencies.includes(start)) byId('dag-start').value = start;
+    const focus = updated(controls['focus-currency']);
+    if (state.graph.currencies.includes(focus)) focusCurrency(focus);
+    if (renamed && controls['edge-search'] === renamed.old) {
+        byId('edge-search').value = renamed.name;
+        renderEdges();
+    }
+    refreshParameters();
     state.removal = undo;
     byId('undo-removal').hidden = false;
+    return true;
+}
+
+function applyRemoval(graph, message) {
+    if (!commitEdit(serializeDraft(graph))) return false;
     editorMessage(message);
+    return true;
 }
 
 function apiError(reply) {
@@ -498,9 +523,7 @@ async function applyUserText(source) {
     try {
         await validateSource(source, ticket.signal);
         if (!dataRequest.current(ticket)) return false;
-        dataRequest.finish(ticket);
-        changeDraft(source);
-        return true;
+        return commitEdit(source);
     } catch (error) {
         if (!dataRequest.current(ticket)) return false;
         throw error;
@@ -548,6 +571,10 @@ async function loadSample(sample) {
 function selectRoute(data, index) {
     if (state.solution !== data || data.revision !== state.revision || isDirty()) return false;
     data.selected = index;
+    if (index === undefined) {
+        selectEdges([]);
+        return true;
+    }
     const route = data.reply.routes[index];
     renderAnalysis(result, route, data);
     selectEdges(route.edgeIds);
@@ -640,11 +667,16 @@ byId('clear-graph').addEventListener('click', () => {
 });
 byId('undo-removal').addEventListener('click', () => {
     if (!requireAppliedDraft() || !state.removal) return;
-    const { source, sample, customSource, page } = state.removal;
+    const { source, sample, customSource, page, controls } = state.removal;
     if (sample !== 'custom') rememberCustom(customSource);
     changeDraft(source, sample, true, page);
-    byId('clear-graph').focus();
-    editorMessage('已恢复上一次删除或清空前的图。');
+    for (const id of savedControls) byId(id).value = controls[id];
+    state.page = page;
+    focusCurrency(controls['focus-currency']);
+    refreshParameters();
+    renderEdges();
+    byId('rate').focus();
+    editorMessage('已恢复上一次编辑前的图和参数，请重新检测。');
 });
 byId('zoom-in').addEventListener('click', () => view.zoomBy(1.25));
 byId('zoom-out').addEventListener('click', () => view.zoomBy(.8));
@@ -693,8 +725,8 @@ byId('rename-form').addEventListener('submit', event => {
     if (!state.graph.currencies.includes(old)) return;
     const rename = value => value === old ? name : value;
     try {
-        changeDraft(serializeDraft({ currencies: state.graph.currencies.map(rename),
-            edges: state.graph.edges.map(e => ({ ...e, from: rename(e.from), to: rename(e.to) })) }));
+        if (!commitEdit(serializeDraft({ currencies: state.graph.currencies.map(rename),
+            edges: state.graph.edges.map(e => ({ ...e, from: rename(e.from), to: rename(e.to) })) }), { old, name })) return;
         byId('rename-to').value = '';
         editorMessage(`已将 ${old} 改名为 ${name}，关联汇率已同步。`);
     } catch (error) { editorMessage(error.message, true); }
@@ -745,7 +777,7 @@ byId('currency-form').addEventListener('submit', event => {
         return;
     }
     try {
-        changeDraft(serializeDraft({ ...state.graph, currencies: [...state.graph.currencies, name] }));
+        if (!commitEdit(serializeDraft({ ...state.graph, currencies: [...state.graph.currencies, name] }))) return;
         byId('currency-form').reset();
         editorMessage(`已添加 ${name}。`);
     } catch (error) {
@@ -932,5 +964,5 @@ if (runtime !== 'static' && new URLSearchParams(window.location.search).get('rat
     renderEdges();
     refreshParameters();
     refreshButtons();
-    void loadSample('network_routes');
+    void loadSample(defaultSample);
 }

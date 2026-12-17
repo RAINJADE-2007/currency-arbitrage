@@ -1,16 +1,19 @@
-import { describeParameters, describeSearch, displayNumber, routeNames } from './workbench.js';
+import { describeParameters, describeSearch, displayNumber, routeNames, routeSummary, noReturnReason } from './workbench.js';
 
 // 图片用于讲解当前结果，数值适量舍入。可复算的原始报价和全精度步骤保留在 TXT 记录中。
 export function figureContent({ options, reply, names, selected }) {
     const search = options.method === 'search';
     const choice = search ? reply.routes[selected] : reply.hasCandidate ? reply : undefined;
     const notes = [];
+    const reason = noReturnReason(reply, options);
+    if (reason) notes.push(reason);
     if (search) {
         notes.push(`扫描 ${reply.scanned} 次，发现 ${reply.found} 条，列出 ${reply.routes.length} 条。`);
         if (reply.truncated) notes.push('检索已截断，排名仅覆盖已搜索范围。');
         if (reply.numericSkipped) notes.push(`${reply.numericSkipped} 条候选的金额超出范围。`);
     }
     if (choice) {
+        notes.push(routeSummary(choice));
         const path = routeNames(choice, names);
         const title = search ? `简单闭环 · 第 ${selected + 1} 条`
             : options.method === 'dag' ? '限步最优回程' : '已复核负环候选';
@@ -42,7 +45,7 @@ export function makeResultImage(graphImage, data, edgeCount) {
     const { heading, rows, amounts, notes } = figureContent(data);
     const width = 1120;
     const mapHeight = Math.min(570, Math.floor(width * graphImage.height / graphImage.width));
-    const contentHeight = 112 + rows.length * 46 + (amounts ? 40 : 0) + (notes.length ? 36 : 0);
+    const contentHeight = 112 + rows.length * 46 + (amounts ? 40 : 0) + notes.length * 36;
     const height = 140 + mapHeight + contentHeight + 55;
     const image = document.createElement('canvas');
     image.width = width * 2;
@@ -84,7 +87,7 @@ export function makeResultImage(graphImage, data, edgeCount) {
         line(item.value, width - pad, y, 252, 27, 700, teal, 'right');
     }
     if (amounts) line(amounts, pad, y += 41, width - 2 * pad, 22, 500, muted);
-    if (notes.length) line(notes.join(' '), pad, y += 36, width - 2 * pad, 17, 500, muted);
+    for (const note of notes) line(note, pad, y += 36, width - 2 * pad, 17, 500, muted);
     ctx.fillStyle = '#dae5ee';
     ctx.fillRect(pad, height - 67, width - 2 * pad, 1);
     const density = edgeCount > 500 ? '稠密图已简化背景连线。' : '';

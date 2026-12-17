@@ -3,7 +3,44 @@
 #include <algorithm>
 #include <cmath>
 #include <functional>
+#include <limits>
 #include <utility>
+
+namespace {
+// upper[k][v] 是从 v 至多 k 步回到 root 的对数收益上界。
+// 放宽中间顶点不能重复的限制，只保留简单环一定满足的条件：
+// 回到起点即结束、中途不走自环、全起点检索不经过更小编号。
+// 因而即使这个乐观估计也亏损时，可以整支跳过。
+std::vector<long double> returnBounds(const ExchangeGraph& graph,
+        const std::vector<long double>& gains, int root, int floor, int limit) {
+    const int n = static_cast<int>(graph.currencies.size());
+    const long double none = -std::numeric_limits<long double>::infinity();
+    std::vector<long double> upper(limit * n, none);
+    upper[root] = 0;
+    for (int k = 1; k < limit; ++k) {
+        const long double* prev = upper.data() + (k - 1) * n;
+        long double* row = upper.data() + k * n;
+        std::copy(prev, prev + n, row);
+        bool changed = false;
+        for (std::size_t id = 0; id < graph.edges.size(); ++id) {
+            const auto& edge = graph.edges[id];
+            if (edge.from < floor || edge.from == root || edge.from == edge.to
+                || prev[edge.to] == none) continue;
+            const long double candidate = gains[id] + prev[edge.to];
+            if (candidate > row[edge.from]) {
+                row[edge.from] = candidate;
+                changed = true;
+            }
+        }
+        if (!changed) {
+            for (int i = k + 1; i < limit; ++i)
+                std::copy(row, row + n, upper.data() + i * n);
+            break;
+        }
+    }
+    return upper;
+}
+}
 
 Status searchSimpleCycles(const ExchangeGraph& graph, int start, int maxSteps,
                           long double feePercent, long double amount,
@@ -26,6 +63,11 @@ Status searchSimpleCycles(const ExchangeGraph& graph, int start, int maxSteps,
     path.edgeIds.reserve(limit);
     std::vector<bool> used(n);
     std::vector<int> back;
+    std::vector<long double> upper;
+    // 两段加法顺序不同，给浮点累计误差留出余量，临界候选仍交给原复核逻辑。
+    long double largest = 1;
+    for (long double gain : plan.gain) largest = std::max(largest, std::abs(gain));
+    const long double margin = 8 * std::numeric_limits<long double>::epsilon() * limit * limit * largest;
     const auto consider = [&](long double score) {
         if (score <= threshold) return;
         ++output.found;
@@ -57,12 +99,15 @@ Status searchSimpleCycles(const ExchangeGraph& graph, int start, int maxSteps,
             const int depth = static_cast<int>(path.edgeIds.size()) + 1;
             // 回程最短步数是不考虑已访问点的下界，不会剪掉合法简单环。
             if (to != root && (used[to] || depth + back[to] > limit)) continue;
+            const long double next = gain + plan.gain[id];
+            if (to != root && !upper.empty()
+                && next + upper[(limit - depth) * n + to] < threshold - margin) continue;
             path.edgeIds.push_back(id);
             if (to == root) {
-                consider(gain + plan.gain[id]);
+                consider(next);
             } else {
                 used[to] = true;
-                visit(root, to, gain + plan.gain[id]);
+                visit(root, to, next);
                 used[to] = false;
             }
             path.edgeIds.pop_back();
@@ -70,7 +115,10 @@ Status searchSimpleCycles(const ExchangeGraph& graph, int start, int maxSteps,
         }
     };
     for (int root = start < 0 ? 0 : start; root < (start < 0 ? n : start + 1); ++root) {
-        back = returnDistances(plan, root, start < 0 ? root : 0);
+        const int floor = start < 0 ? root : 0;
+        back = returnDistances(plan, root, floor);
+        if (limit >= 3 && graph.edges.size() > graph.currencies.size())
+            upper = returnBounds(graph, plan.gain, root, floor, limit);
         used[root] = true;
         visit(root, root, 0);
         if (status != Status::Ok) return status;

@@ -1,4 +1,4 @@
-import { describeParameters, describeSearch, displayNumber, routeNames } from './workbench.js';
+import { describeParameters, describeSearch, displayNumber, routeNames, routeSummary, noReturnReason } from './workbench.js';
 
 export function textElement(tag, value, className) {
     const element = document.createElement(tag);
@@ -17,7 +17,7 @@ export function renderAnalysis(container, route, { options, names }) {
     if (!route.hasCandidate) {
         const dag = options.method === 'dag';
         renderResult(container, dag ? '未找到达标路线' : '未检测到负环', dag
-            ? '所选起点、步数和费用下没有超过收益阈值的回程。'
+            ? noReturnReason(route, options) || '所选起点、步数和费用下没有超过收益阈值的回程。'
             : '结论适用于当前图数据和浮点容差。', 'neutral', [textElement('p', scope, 'result-scope')]);
         return;
     }
@@ -59,7 +59,7 @@ export function renderAnalysis(container, route, { options, names }) {
     breakdown.append(textElement('p', '下列倍率已扣除每笔手续费。展示值经过舍入，导出记录含完整精度。'), steps);
     const title = { dag: '限步最优回程', search: '已选简单闭环', analyze: '已复核负环候选' }[options.method];
     renderResult(container, `${title} · ${route.steps.length} 步`, path.join(' → '), 'success',
-        [metrics, textElement('p', scope, 'result-scope'), breakdown]);
+        [metrics, textElement('p', routeSummary(route), 'result-explanation'), textElement('p', scope, 'result-scope'), breakdown]);
 }
 
 export function renderRoutes(panel, container, data, onSelect) {
@@ -110,6 +110,10 @@ export function renderRoutes(panel, container, data, onSelect) {
             if (!button.hidden) ++count;
         }
         counter.textContent = `匹配 ${count} / ${buttons.length}`;
+        if (data.selected !== undefined && buttons[data.selected].button.hidden) {
+            buttons[data.selected].button.setAttribute('aria-pressed', 'false');
+            if (onSelect(undefined)) renderResult(container, title, description, tone);
+        }
         empty.hidden = count !== 0;
     };
     filter.addEventListener('input', update);

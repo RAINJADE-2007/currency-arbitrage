@@ -201,9 +201,14 @@ void dispatch(const std::string& action, std::istream& input) {
     } else if (action == "dag") {
         ExchangeCycle cycle;
         ArbitrageReport report;
-        const Status status = solveLayeredDag(graph, start, maxSteps, fee, amount, cycle, report);
+        DagDiagnostics info;
+        const Status status = solveLayeredDag(graph, start, maxSteps, fee, amount, cycle, report, &info);
         if (status != Status::Ok) showStatus(status, "DAG");
-        else if (cycle.edgeIds.empty()) std::cout << "{\"status\":\"Ok\",\"hasCandidate\":false}\n";
+        else if (cycle.edgeIds.empty()) {
+            std::cout << "{\"status\":\"Ok\",\"hasCandidate\":false,\"minimumSteps\":" << info.minimumSteps
+                      << ",\"feeBlocked\":" << (info.feeBlocked ? "true" : "false")
+                      << ",\"comparisonFailed\":" << (info.comparisonFailed ? "true" : "false") << "}\n";
+        }
         else showReport(cycle, report);
     } else {
         analyze(graph, amount);

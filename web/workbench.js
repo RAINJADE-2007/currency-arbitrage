@@ -65,6 +65,41 @@ export function routeNames(route, names) {
     return [route.steps[0].from, ...route.steps.map(step => step.to)].map(id => names[id]);
 }
 
+// 用同一次求解返回的结构诊断和零费率对照，避免把“无法回程”误说成“有环但亏损”。
+export function noReturnReason(reply, options) {
+    if (options.method !== 'dag' || reply.hasCandidate || reply.minimumSteps === undefined) return '';
+    if (!reply.minimumSteps) return '所选起点不存在回程。请检查报价方向和缺失的连接。';
+    if (reply.minimumSteps > options.steps)
+        return `最短回程需要 ${reply.minimumSteps} 步，当前上限为 ${options.steps} 步。能回到起点不一定盈利。`;
+    if (reply.feeBlocked) return '同一起点范围和步数下，零手续费有达标回程，扣费后全部低于或等于收益阈值。';
+    if (reply.comparisonFailed) return '存在回程。零手续费对照超出计算范围，无法判断费用影响。';
+    return `最短回程为 ${reply.minimumSteps} 步。当前步数内，即使零手续费也没有达标回程。`;
+}
+
+// 只解释 C++ 已复核的路径。用边号识别完整重复周期，避免将多圈复利当成单圈收益。
+export function routeSummary(route) {
+    const ids = route.edgeIds;
+    if (!ids?.length) return '';
+    let period = ids.length;
+    for (let k = 1; k <= ids.length / 2; ++k) {
+        if (ids.length % k === 0 && ids.every((id, i) => id === ids[i % k])) {
+            period = k;
+            break;
+        }
+    }
+    const laps = ids.length / period;
+    const gain = Number(route.profitRate);
+    if (laps > 1) {
+        const single = Math.expm1(Math.log1p(gain) / laps) * 100;
+        const note = Number.isFinite(single) && single > 0 ? `，每圈净收益约 ${Number(single.toPrecision(7))}%` : '';
+        return `${period} 步路线重复 ${laps} 圈${note}。总收益按复利计算。`;
+    }
+    if (period === 1) return '单币种自环。请核对这条同币种报价。';
+    if (period === 2) return '双向直接往返。收益来自两条反向报价扣费后的乘积。';
+    if (new Set(route.steps.map(step => step.from)).size < period) return '组合回程含重复币种。检索简单闭环可分开比较各条路线。';
+    return period === 3 ? '三角闭环，途中没有重复币种。' : `${period} 种货币组成的简单闭环。`;
+}
+
 export function describeParameters(options) {
     if (options.method === 'analyze') return 'Bellman–Ford 对照 · 全部起点 · 不限步 · 零手续费';
     const title = options.method === 'dag' ? '分层 DAG' : '简单闭环检索';
@@ -84,12 +119,13 @@ export function reportText({ options, reply, names, label, source, selected }) {
         if (!routes.length) lines.push(describeSearch(reply)[0]);
         if (selected !== undefined) lines.push(`当前查看第 ${selected + 1} 条。`);
     } else if (reply.hasCandidate) routes = [reply];
-    else lines.push(options.method === 'dag' ? '指定条件下未找到达标回程。' : '当前容差下未检测到负环。');
+    else lines.push(options.method === 'dag' ? '指定条件下未找到达标回程。' + noReturnReason(reply, options) : '当前容差下未检测到负环。');
 
     routes.forEach((route, index) => {
         const path = routeNames(route, names);
         const coin = path[0];
         lines.push('', `${index + 1}. ${path.join(' → ')}`,
+            routeSummary(route),
             `回程 ${route.finalAmount} ${coin}，利润 ${route.profit} ${coin}，收益率 ${route.profitPercent}%`);
         route.steps.forEach(({ before, rate, after }, i) => {
             lines.push(`第 ${i+1} 步  ${before} ${path[i]} × ${rate} = ${after} ${path[i+1]}`);

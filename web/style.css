@@ -177,6 +177,7 @@ figcaption { padding: 13px var(--pad) 16px; }
 .run-result[data-tone="success"] strong, .metrics > div:first-child b { color: var(--profit); }
 .run-result[data-tone="warning"] { border-color: #836447; background: #27231e; }
 .run-result[data-tone="warning"] strong, .route-results .warning, .batch-status .warning, [data-error="true"], #draft-dirty, #storage-notice { color: var(--warn); }
+.run-result .result-explanation { border-left: 2px solid var(--accent); padding-left: 10px; margin: 10px 0; font-size: .9rem; }
 .run-result .result-scope, .result-breakdown p { color: var(--muted); font-size: .84rem; }
 .metrics { display: grid; grid-template-columns: .85fr 1.22fr 1fr; gap: 10px; margin-block: 14px; }
 .metrics small, .metrics b { display: block; }

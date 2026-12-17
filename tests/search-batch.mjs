@@ -55,6 +55,28 @@ assert.equal(bounded.truncated, true); assert.equal(bounded.scanned, 50000); ass
 assert.equal(search(parseDraft(readFileSync('data/network_demo.txt', 'utf8'))).routes.length, 0);
 assert(search(parseDraft(readFileSync('data/network_routes.txt', 'utf8'))).routes.length > 1);
 
+// 旧 DFS 把 50,000 次预算耗在前几个亏损分支，连最后的达标自环也看不到。
+const crowded = { currencies: Array.from({length: 12}, (_, i) => 'C' + i), edges: [] };
+for (const from of crowded.currencies) for (const to of crowded.currencies)
+    if (from !== to) crowded.edges.push({ from, to, rate: '0.999' });
+const flat = search(crowded);
+assert.equal(flat.truncated, false);
+assert.equal(flat.found, 0);
+crowded.edges.push({ from: 'C11', to: 'C11', rate: '1.002' });
+const late = search(crowded);
+assert.equal(late.truncated, false);
+assert.equal(late.found, 1);
+assert.deepEqual(late.routes[0].edgeIds, [132]);
+assert.equal(search(crowded, -1, 12, 0.3).found, 0);
+console.log('Dense loss graph with late winner, DFS adjacency scans:', late.scanned);
+const multi = parseDraft(readFileSync('data/network_cross.txt', 'utf8'));
+const checked = search(multi);
+assert.equal(checked.truncated, false);
+assert.equal(checked.found, 4);
+assert.deepEqual(checked.routes.map(route => route.steps.length).sort(), [3, 3, 5, 6]);
+assert.equal(search(multi, -1, 2).found, 0);
+assert.equal(search(multi, -1, 19, 0.2).found, 0);
+
 const good = readFileSync('data/profitable.txt', 'utf8');
 const file = (name, source, size = source.length) => ({ name, size, text: async () => source });
 const input = [file('same.txt', good), file('bad.txt', '1 1 A A A 0'), file('same.txt', good), file('huge.txt', good, 3 * 1024 * 1024)];

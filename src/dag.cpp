@@ -16,7 +16,8 @@ struct Transition {
 // 第 k 层的每个改进都来自第 k-1 层。得分滚动存储，前驱按「层 × 终点」保存。
 Status solveLayeredDag(const ExchangeGraph& graph, int start, int maxSteps,
                        long double feePercent, long double amount,
-                       ExchangeCycle& cycle, ArbitrageReport& report) {
+                       ExchangeCycle& cycle, ArbitrageReport& report,
+                       DagDiagnostics* diagnostics) {
     using namespace arbitrage_detail;
     PreparedGraph plan;
     const Status valid = prepare(graph, start, maxSteps, feePercent, amount, plan);
@@ -89,6 +90,29 @@ Status solveLayeredDag(const ExchangeGraph& graph, int start, int maxSteps,
     if (!winner.edgeIds.empty()) {
         const Status status = evaluateVerifiedCycle(plan.net, winner, amount, result);
         if (status != Status::Ok) return status;
+    }
+    if (diagnostics) {
+        DagDiagnostics info;
+        if (winner.edgeIds.empty()) {
+            // 不能复用盈利剪枝后的起点集合。即便全图报价都小于 1，仍可能有回程。
+            int shortest = n + 1;
+            for (int root = first; root <= (start < 0 ? n - 1 : start) && shortest > 1; ++root) {
+                if (outgoing[root].empty() || plan.incoming[root].empty()) continue;
+                const auto back = returnDistances(plan, root, 0);
+                for (const auto& edge : outgoing[root])
+                    shortest = std::min(shortest, 1 + back[edge.to]);
+            }
+            info.minimumSteps = shortest <= n ? shortest : 0;
+            if (feePercent > 0 && shortest <= n && shortest <= maxSteps) {
+                // 同本金、起点、步数复算一次；省略诊断参数以免递归诊断。
+                ExchangeCycle raw;
+                ArbitrageReport rawReport;
+                const Status status = solveLayeredDag(graph, start, maxSteps, 0, amount, raw, rawReport);
+                info.comparisonFailed = status != Status::Ok;
+                info.feeBlocked = status == Status::Ok && !raw.edgeIds.empty();
+            }
+        }
+        *diagnostics = info;
     }
     cycle = std::move(winner);
     report = std::move(result);
