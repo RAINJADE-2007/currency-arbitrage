@@ -334,3 +334,50 @@ tr.is-cycle td { color: var(--profit); background: #19372e; }
 @media (prefers-reduced-motion: reduce) {
   * { transition: none !important; }
 }
+
+/* 方法切换与报价对照。模拟方法与求解算法分开选择。 */
+.simulation-picker { margin-bottom: var(--gap); }
+.method-heading, .simulation-bar, .quote-options { display: flex; align-items: center; }
+.method-heading { justify-content: space-between; margin-bottom: 10px; gap: 8px; flex-wrap: wrap; }
+.method-heading h2 { font-size: 1rem; }
+.method-heading span { color: var(--muted); font-size: .84rem; }
+.method-buttons { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 10px; }
+.method-buttons button {
+  min-width: 0; text-align: left; gap: clamp(6px, 1vw, 16px); padding: 10px 6px;
+  border-radius: 10px; background: var(--panel); border-color: var(--line); font-size: .96rem;
+}
+.method-buttons small { display: block; margin-top: 2px; color: var(--muted); font-size: .8rem; font-weight: 400; }
+.method-buttons svg { width: clamp(27px, 2.6vw, 39px); fill: none; stroke: currentColor; stroke-width: 1.8; color: #8db3d5; }
+.method-buttons svg circle { fill: var(--panel); }
+.method-buttons button[aria-pressed=true] svg, .method-buttons button[aria-pressed=true] small { color: var(--accent); }
+.simulation-bar { margin: 0 var(--pad) 14px; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+.quote-options { padding: 3px; background: var(--base); border-radius: 9px; gap: 2px; }
+.quote-options button { padding: 5px 11px; min-height: 31px; font-size: .87rem; border-radius: 6px; }
+.quote-options button[aria-pressed=false] { background: transparent; border-color: transparent; color: var(--soft); }
+#quote-change { font-size: .88rem; color: #b3d6f0; font-weight: 600; font-variant-numeric: tabular-nums; }
+#quote-change::before { content: "对照边"; font-weight: 400; margin-right: 10px; color: var(--muted); }
+#simulation-bar:not([hidden]) + figure .graph-viewport { height: clamp(290px, 39vh, 460px); }
+@media (max-width: 940px) {
+  .method-buttons { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 7px; }
+  .method-buttons button { padding: 8px 4px; }
+  .method-buttons small { display: none; }
+}
+@media (max-width: 540px) {
+  .method-buttons button { font-size: .88rem; flex-direction: column; gap: 4px; }
+  .method-buttons svg { width: 23px; }
+  .method-heading span { font-size: .77rem; }
+  .graph-head h2 { font-size: 1rem; }
+  .simulation-bar { gap: 7px; }
+  .simulation-bar #quote-change { font-size: .82rem; }
+  #simulation-bar:not([hidden]) + figure .graph-viewport { height: 285px; }
+}
+
+.method-preview {
+  display: flex; justify-content: space-between; align-items: center; gap: 10px;
+  padding: 12px var(--pad); background: #0d1929; border-top: 1px solid var(--line);
+}
+.method-preview span { display: block; color: var(--muted); font-size: .8rem; }
+.method-preview div:last-child { text-align: right; white-space: nowrap; flex-shrink: 0; }
+.method-preview p, .method-preview strong { display: block; margin-top: 3px; font-size: .94rem; }
+.method-preview strong { color: var(--warn); font-size: 1.04rem; }
+.method-preview strong[data-positive=true] { color: var(--profit); }

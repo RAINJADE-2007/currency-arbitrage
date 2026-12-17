@@ -69,7 +69,7 @@ try {
     assert.match(await home.text(), /name="arbitrage-runtime" content="native"/);
     assert.match(home.headers.get('content-security-policy'), /frame-ancestors 'none'/);
     for (const file of ['style.css', ...['app', 'graph-view', 'network-layout', 'reference-feed', 'results',
-        'workbench', 'result-image', 'draft', 'samples', 'batch-import'].map(name => name + '.js'),
+        'workbench', 'result-image', 'draft', 'simulations', 'samples', 'batch-import'].map(name => name + '.js'),
         ...Object.keys(samples).map(samplePath)]) {
         const response = await fetch(`${base}/${file}`);
         assert.equal(response.status, 200, file);

@@ -71,6 +71,7 @@ function drawRate(context, text, x, y, color, normal, occupied, bounds) {
 export function createGraphView(canvas, empty, onFocus = () => {}) {
     const emptyGraph = { currencies: [], edges: [] };
     let graph = emptyGraph;
+    let template;
     let links = [];
     let degree = [];
     let background = null;
@@ -90,7 +91,7 @@ export function createGraphView(canvas, empty, onFocus = () => {}) {
         const width = canvas.clientWidth;
         const height = canvas.clientHeight;
         if (placement?.width !== width || placement?.height !== height) {
-            const { points, radius } = layoutNetwork(graph, width, height);
+            const { points, radius } = layoutNetwork(graph, width, height, template);
             const radii = points.map((point, index) => {
                 const desired = radius * (1 + Math.min(.32, Math.max(0, degree[index] - 3) * .035));
                 let limit = Infinity;
@@ -189,8 +190,8 @@ export function createGraphView(canvas, empty, onFocus = () => {}) {
                 focusedLinks.push(link);
             } else {
                 if (background && !background.has(index)) return;
-                context.globalAlpha = active || cycle.size ? .08 : links.length > 150 ? .16 : links.length > 12 ? .32 : .8;
-                const label = drawLink(context, link, colors.edge, false, showBaseRates);
+                context.globalAlpha = active || cycle.size ? (template ? .5 : .08) : links.length > 150 ? .16 : links.length > 12 ? .32 : .8;
+                const label = drawLink(context, link, link.compared ? '#ffca87' : colors.edge, link.compared, showBaseRates);
                 if (label) baseLabels.push(label);
             }
         });
@@ -358,7 +359,8 @@ export function createGraphView(canvas, empty, onFocus = () => {}) {
         redraw();
     }, { passive: false });
 
-    function setGraph(next, error, preserveLayout = false) {
+    function setGraph(next, error, preserveLayout = false, simulation) {
+        template = simulation?.points;
         const keep = preserveLayout && next && graph.currencies.length === next.currencies.length
             && graph.currencies.every((name, index) => name === next.currencies[index]);
         graph = next ?? emptyGraph;
@@ -370,12 +372,14 @@ export function createGraphView(canvas, empty, onFocus = () => {}) {
         const indices = new Map(graph.currencies.map((name, index) => [name, index]));
         const pairs = new Set(graph.edges.map(edge => `${edge.from} ${edge.to}`));
         degree = graph.currencies.map(() => 0);
-        links = graph.edges.map(edge => {
+        links = graph.edges.map((edge, index) => {
             const fromIndex = indices.get(edge.from);
             const toIndex = indices.get(edge.to);
             degree[fromIndex] += 1;
             degree[toIndex] += 1;
-            return { ...edge, fromIndex, toIndex, paired: pairs.has(`${edge.to} ${edge.from}`) };
+            const label = simulation?.edgeNames?.[index];
+            const rate = label === '折现' ? '÷' + Number((1 / Number(edge.rate)).toPrecision(8)) : edge.rate;
+            return { ...edge, compared: simulation?.change === index, rate: label ? `${label} ${rate}` : rate, fromIndex, toIndex, paired: pairs.has(`${edge.to} ${edge.from}`) };
         });
         // 稠密图每个币种取若干代表性转出边，始终保留聚焦边和解路径。
         // 仅简化画布背景，数据表和原生算法始终收到全量边。

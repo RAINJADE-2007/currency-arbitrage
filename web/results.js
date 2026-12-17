@@ -12,12 +12,12 @@ export function renderResult(container, title, copy, tone = 'neutral', details =
     container.replaceChildren(textElement('strong', title), textElement('p', copy), ...details);
 }
 
-export function renderAnalysis(container, route, { options, names }) {
-    const scope = describeParameters(options);
+export function renderAnalysis(container, route, { options, names, simulation }) {
+    const scope = describeParameters(options, simulation);
     if (!route.hasCandidate) {
         const dag = options.method === 'dag';
         renderResult(container, dag ? '未找到达标路线' : '未检测到负环', dag
-            ? noReturnReason(route, options) || '所选起点、步数和费用下没有超过收益阈值的回程。'
+            ? noReturnReason(route, options, simulation) || '所选起点、步数和费用下没有超过收益阈值的回程。'
             : '结论适用于当前图数据和浮点容差。', 'neutral', [textElement('p', scope, 'result-scope')]);
         return;
     }
@@ -26,8 +26,8 @@ export function renderAnalysis(container, route, { options, names }) {
     const metrics = document.createElement('div');
     metrics.className = 'metrics';
     for (const [label, raw, unit] of [
-        ['收益率', route.profitPercent, '%'], ['最终金额', route.finalAmount, ' ' + first],
-        ['利润', route.profit, ' ' + first],
+        ['收益率', route.profitPercent, '%'], [simulation?.method === 'covered' ? '折现后金额' : '最终金额', route.finalAmount, ' ' + first],
+        [simulation?.method === 'covered' ? '折现差额' : '利润', route.profit, ' ' + first],
     ]) {
         const value = textElement('b', displayNumber(raw) + unit);
         value.title = raw + unit;
@@ -51,15 +51,16 @@ export function renderAnalysis(container, route, { options, names }) {
     }
     const steps = document.createElement('ol');
     steps.className = 'step-list';
-    for (const { from, to, before, after, rate } of route.steps) {
-        const item = textElement('li', `${displayNumber(before)} ${names[from]} × ${displayNumber(rate)} = ${displayNumber(after)} ${names[to]}`);
+    for (const [i, { from, to, before, after, rate }] of route.steps.entries()) {
+        const kind = simulation?.edgeNames[route.edgeIds[i]];
+        const item = textElement('li', `${kind ? kind + ' · ' : ''}${displayNumber(before)} ${names[from]} × ${displayNumber(rate)} = ${displayNumber(after)} ${names[to]}`);
         item.title = `${before} × ${rate} = ${after}`;
         steps.append(item);
     }
-    breakdown.append(textElement('p', '下列倍率已扣除每笔手续费。展示值经过舍入，导出记录含完整精度。'), steps);
+    breakdown.append(textElement('p', '下列倍率已计入设定的成本。展示值经过舍入，导出记录含完整精度。'), steps);
     const title = { dag: '限步最优回程', search: '已选简单闭环', analyze: '已复核负环候选' }[options.method];
     renderResult(container, `${title} · ${route.steps.length} 步`, path.join(' → '), 'success',
-        [metrics, textElement('p', routeSummary(route), 'result-explanation'), textElement('p', scope, 'result-scope'), breakdown]);
+        [metrics, textElement('p', routeSummary(route, simulation), 'result-explanation'), textElement('p', scope, 'result-scope'), breakdown]);
 }
 
 export function renderRoutes(panel, container, data, onSelect) {

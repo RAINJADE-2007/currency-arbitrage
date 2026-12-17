@@ -1,3 +1,5 @@
+import { simulations } from './simulations.js';
+
 // 示例提示只给出教学预期。实际检测、利润和路径全部来自原生求解器。
 export const examples = {
     network_cross: {
@@ -49,8 +51,9 @@ export const classroom = {
     },
 };
 
-export const samples = { ...examples, ...classroom };
+export const samples = { ...examples, ...classroom, ...simulations };
 export function samplePath(key) {
     if (!Object.hasOwn(samples, key)) throw new Error('找不到该样例。');
-    return `data/${Object.hasOwn(classroom, key) ? 'classroom/' : ''}${key}.txt`;
+    const folder = Object.hasOwn(simulations, key) ? 'methods/' : Object.hasOwn(classroom, key) ? 'classroom/' : '';
+    return `data/${folder}${key}.txt`;
 }

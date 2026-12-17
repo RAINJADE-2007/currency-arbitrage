@@ -10,7 +10,7 @@ from zipfile import ZipFile, ZIP_DEFLATED
 ROOT = Path(__file__).resolve().parents[1]
 APP_NAME = '套汇工作台'
 CLIENT = ['app', 'batch-import', 'draft', 'graph-view', 'network-layout', 'reference-feed',
-          'samples', 'workbench', 'results', 'result-image']
+          'simulations', 'samples', 'workbench', 'results', 'result-image']
 SERVER = ['native-engine', 'server', 'reference-rates']
 
 
@@ -53,7 +53,7 @@ def main():
     inputs = ['build/arbitrage.exe', 'build/arbitrage_web.exe', 'web/index.html', 'web/style.css']
     inputs += ['web/' + name + '.js' for name in CLIENT + SERVER]
     inputs += [p.relative_to(ROOT).as_posix() for p in sorted((ROOT / 'data').rglob('*.txt'))]
-    inputs += ['data/classroom/README.md']
+    inputs += ['data/classroom/README.md', 'data/methods/README.md']
     sources = {name: ROOT / name for name in inputs}
     sources['runtime/node.exe'] = node
     sources['runtime/LICENSE.txt'] = args.license

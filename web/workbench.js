@@ -66,18 +66,19 @@ export function routeNames(route, names) {
 }
 
 // 用同一次求解返回的结构诊断和零费率对照，避免把“无法回程”误说成“有环但亏损”。
-export function noReturnReason(reply, options) {
+export function noReturnReason(reply, options, simulation) {
     if (options.method !== 'dag' || reply.hasCandidate || reply.minimumSteps === undefined) return '';
     if (!reply.minimumSteps) return '所选起点不存在回程。请检查报价方向和缺失的连接。';
     if (reply.minimumSteps > options.steps)
         return `最短回程需要 ${reply.minimumSteps} 步，当前上限为 ${options.steps} 步。能回到起点不一定盈利。`;
     if (reply.feeBlocked) return '同一起点范围和步数下，零手续费有达标回程，扣费后全部低于或等于收益阈值。';
     if (reply.comparisonFailed) return '存在回程。零手续费对照超出计算范围，无法判断费用影响。';
+    if (simulation?.states) return `最短回程为 ${reply.minimumSteps} 步。已计入各环节成本，当前步数内没有达标回程。`;
     return `最短回程为 ${reply.minimumSteps} 步。当前步数内，即使零手续费也没有达标回程。`;
 }
 
 // 只解释 C++ 已复核的路径。用边号识别完整重复周期，避免将多圈复利当成单圈收益。
-export function routeSummary(route) {
+export function routeSummary(route, simulation) {
     const ids = route.edgeIds;
     if (!ids?.length) return '';
     let period = ids.length;
@@ -94,22 +95,32 @@ export function routeSummary(route) {
         const note = Number.isFinite(single) && single > 0 ? `，每圈净收益约 ${Number(single.toPrecision(7))}%` : '';
         return `${period} 步路线重复 ${laps} 圈${note}。总收益按复利计算。`;
     }
+    if (simulation?.method === 'covered') return '回程为美元借款折现后的期初等值。最后一条边不代表实际换汇。';
+    if (simulation?.method === 'markets') return '两个市场、两种货币。转账倍率已计入两地划转成本。';
+    if (simulation?.method === 'latency') return '同一快照内的模拟闭环。报价更新后请重新判断。';
     if (period === 1) return '单币种自环。请核对这条同币种报价。';
     if (period === 2) return '双向直接往返。收益来自两条反向报价扣费后的乘积。';
     if (new Set(route.steps.map(step => step.from)).size < period) return '组合回程含重复币种。检索简单闭环可分开比较各条路线。';
     return period === 3 ? '三角闭环，途中没有重复币种。' : `${period} 种货币组成的简单闭环。`;
 }
 
-export function describeParameters(options) {
+export function describeParameters(options, simulation) {
+    const embedded = simulation?.states;
+    if (embedded && options.method === 'analyze') return 'Bellman–Ford 对照 · 全图 · 成本已计入边倍率';
     if (options.method === 'analyze') return 'Bellman–Ford 对照 · 全部起点 · 不限步 · 零手续费';
     const title = options.method === 'dag' ? '分层 DAG' : '简单闭环检索';
+    if (embedded) return `${title} · ${options.startName} · 最多 ${options.steps} 步 · 成本已计入`;
     return `${title} · ${options.startName} · 最多 ${options.steps} 步 · 每笔 ${options.fee}%`;
 }
 
 // 导出的输入与结果来自同一次请求，避免把之后编辑的表单误写进历史结果。
-export function reportText({ options, reply, names, label, source, selected }) {
-    const lines = ['套汇计算记录', label, describeParameters(options), `初始金额 ${options.amount}`,
+export function reportText({ options, reply, names, label, source, selected, simulation }) {
+    const lines = ['套汇计算记录', label, describeParameters(options, simulation), `初始金额 ${options.amount}`,
         '收益阈值为相对收益 1e-10。不同起点按各自币种计价，利润金额不能直接相加。'];
+    if (simulation) {
+        lines.push('合成教学模拟 · ' + simulation.note, '对照边 ' + simulation.quote,
+            `示范路线 ${simulation.path}（${simulation.reference}），单圈 ${simulation.change}%。`);
+    }
     let routes = [];
     if (options.method === 'search') {
         routes = reply.routes;
@@ -119,18 +130,19 @@ export function reportText({ options, reply, names, label, source, selected }) {
         if (!routes.length) lines.push(describeSearch(reply)[0]);
         if (selected !== undefined) lines.push(`当前查看第 ${selected + 1} 条。`);
     } else if (reply.hasCandidate) routes = [reply];
-    else lines.push(options.method === 'dag' ? '指定条件下未找到达标回程。' + noReturnReason(reply, options) : '当前容差下未检测到负环。');
+    else lines.push(options.method === 'dag' ? '指定条件下未找到达标回程。' + noReturnReason(reply, options, simulation) : '当前容差下未检测到负环。');
 
     routes.forEach((route, index) => {
         const path = routeNames(route, names);
         const coin = path[0];
         lines.push('', `${index + 1}. ${path.join(' → ')}`,
-            routeSummary(route),
-            `回程 ${route.finalAmount} ${coin}，利润 ${route.profit} ${coin}，收益率 ${route.profitPercent}%`);
+            routeSummary(route, simulation),
+            `回程 ${route.finalAmount} ${coin}，${simulation?.method === 'covered' ? '折现差额' : '利润'} ${route.profit} ${coin}，收益率 ${route.profitPercent}%`);
         route.steps.forEach(({ before, rate, after }, i) => {
-            lines.push(`第 ${i+1} 步  ${before} ${path[i]} × ${rate} = ${after} ${path[i+1]}`);
+            const kind = simulation?.edgeNames[route.edgeIds[i]];
+            lines.push(`第 ${i+1} 步  ${kind ? kind + '  ' : ''}${before} ${path[i]} × ${rate} = ${after} ${path[i+1]}`);
         });
     });
-    lines.push('', '逐步汇率已计入当前手续费。以下为原始报价图，可单独复制到 TXT 中重算。', '', source.trimEnd(), '');
+    lines.push('', '逐步倍率已计入设定的成本。以下为原始图，可单独复制到 TXT 中重算。', '', source.trimEnd(), '');
     return lines.join('\n');
 }

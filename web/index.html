@@ -47,6 +47,10 @@
         <button id="close-batch" type="button" aria-label="收起导入记录">收起</button>
       </div>
     </section>
+    <section class="simulation-picker" aria-label="按套汇方法切换模拟图">
+      <div class="method-heading"><h2>套汇方法模拟</h2><span>教学报价 · 点击切换并计算</span></div>
+      <div id="method-buttons" class="method-buttons"></div>
+    </section>
     <div class="workspace-grid">
       <section class="panel graph-panel" id="network" aria-labelledby="graph-title">
         <div class="panel-head graph-head">
@@ -57,6 +61,7 @@
           <label class="field-inline" for="sample">
             <span>数据来源</span>
             <select id="sample" aria-label="数据来源">
+              <optgroup id="simulation-options" label="方法模拟 · 两组报价"></optgroup>
               <optgroup id="example-options" label="示例与基准"></optgroup>
               <optgroup id="classroom-options" label="课堂实验 · 6 组"></optgroup>
               <option value="custom">自定义草稿</option>
@@ -76,6 +81,13 @@
           <button id="reference-refresh" type="button">检查更新</button>
           <p class="reference-note">同日参考数据折算，每分钟检查一次。仅供观察，不作为可成交报价或盈利证明。</p>
         </div>
+        <div id="simulation-bar" class="simulation-bar" hidden>
+          <div class="quote-options" role="group" aria-label="切换模拟条件">
+            <button type="button" id="quote-base"></button>
+            <button type="button" id="quote-control"></button>
+          </div>
+          <span id="quote-change" role="status"></span>
+        </div>
         <figure class="graph-figure">
           <div class="graph-viewport">
             <canvas id="graph" role="img" aria-label="有向汇率关系网。可用聚焦币种选择框查看连接，完整汇率见汇率列表。"></canvas>
@@ -94,14 +106,18 @@
               </div>
             </div>
             <div class="graph-legend">
-              <span><i class="legend-node"></i>币种</span>
-              <span><i class="legend-edge"></i>兑换方向</span>
+              <span><i class="legend-node"></i><span id="legend-node-label">币种</span></span>
+              <span><i class="legend-edge"></i><span id="legend-edge-label">兑换方向</span></span>
               <span id="cycle-legend"><i class="legend-cycle"></i>已复核闭环</span>
               <span id="reference-legend" hidden><i class="legend-rate-up"></i>升 <i class="legend-rate-down"></i>降</span>
               <span class="graph-hint" id="graph-hint">点击聚焦 · 拖动调整 · Ctrl + 滚轮缩放</span>
             </div>
           </figcaption>
         </figure>
+        <div id="method-preview" class="method-preview" hidden>
+          <div><span id="preview-assumptions"></span><p id="preview-path"></p></div>
+          <div><span>示范单圈</span><strong id="preview-change"></strong></div>
+        </div>
         <aside class="sample-note" id="sample-note" hidden>
           <div><span id="sample-note-title">示例说明</span><p id="sample-expectation"></p></div>
           <div id="sample-cases" aria-label="课堂参数预设" hidden></div>
@@ -120,7 +136,7 @@
           <p id="output-message" role="status" hidden></p>
           <form id="run-form">
             <div class="run-fields">
-              <label id="dag-options" for="dag-start">起点币种<select id="dag-start"></select></label>
+              <label id="dag-options" for="dag-start"><span id="start-label">起点币种</span><select id="dag-start"></select></label>
               <label for="amount">初始金额<input id="amount" name="amount" inputmode="decimal" value="100" required></label>
             </div>
             <details class="advanced-options" id="advanced">
@@ -129,7 +145,7 @@
                 <select id="solver"><option value="dag">分层 DAG（限步最优）</option><option value="analyze">Bellman–Ford（对照）</option></select>
               </label>
               <div id="dag-limits" class="dag-pair">
-                <label>最多兑换次数<input id="dag-steps" type="number" min="1" max="100" step="1" placeholder="默认币种数"></label>
+                <label><span id="limit-label">最多兑换次数</span><input id="dag-steps" type="number" min="1" max="100" step="1" placeholder="默认币种数"></label>
                 <label>每笔手续费（%）<input id="dag-fee" type="number" min="0" max="99.99999999999999" step="any" value="0" required></label>
               </div>
               <p class="field-note" id="method-note"></p>
@@ -235,7 +251,8 @@
             <tr>
               <th scope="col">起点</th>
               <th scope="col">终点</th>
-              <th scope="col">汇率</th>
+              <th scope="col" id="rate-heading">汇率</th>
+              <th scope="col" id="edge-kind" hidden>环节</th>
               <th scope="col" id="weight-head" hidden>−ln(汇率)</th>
               <th scope="col" id="edge-action-head">操作</th>
             </tr>

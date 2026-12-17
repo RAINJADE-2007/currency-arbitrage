@@ -213,7 +213,7 @@ function placeComponents(components, neighbors, area, radius, padding, target) {
     placeComponents(components.slice(split), neighbors, second, radius, padding, target);
 }
 
-export function layoutNetwork(graph, width, height) {
+export function layoutNetwork(graph, width, height, template) {
     const count = graph.currencies.length;
     if (count === 0) return { points: [], radius: 0 };
     const desiredRadius = Math.min(26, Math.sqrt(width * height / count) * .25);
@@ -221,8 +221,15 @@ export function layoutNetwork(graph, width, height) {
     const paddingY = Math.min(height * .16, desiredRadius * 2.65 + 9);
     const area = { x: paddingX, y: paddingY, width: width - paddingX * 2, height: height - paddingY * 2 };
     const points = new Array(count);
-    const { neighbors, components } = connect(graph);
-    placeComponents(components, neighbors, area, desiredRadius, components.length > 1 ? desiredRadius * .75 : 0, points);
+    if (template?.length === count) {
+        // 两个报价快照使用同一组相对坐标，便于逐边对照。
+        template.forEach(([x, y], i) => {
+            points[i] = { x: area.x + x * area.width, y: area.y + y * area.height };
+        });
+    } else {
+        const { neighbors, components } = connect(graph);
+        placeComponents(components, neighbors, area, desiredRadius, components.length > 1 ? desiredRadius * .75 : 0, points);
+    }
 
     let closest = Infinity;
     for (let i = 0; i < points.length; i += 1) {

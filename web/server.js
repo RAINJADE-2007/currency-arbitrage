@@ -22,7 +22,7 @@ const files = new Map([
     ['/', ['web/index.html', 'text/html; charset=utf-8']],
     ['/style.css', ['web/style.css', 'text/css; charset=utf-8']],
 ]);
-for (const name of ['app', 'draft', 'batch-import', 'graph-view', 'network-layout', 'reference-feed', 'samples', 'workbench', 'results', 'result-image']) {
+for (const name of ['app', 'draft', 'batch-import', 'graph-view', 'network-layout', 'reference-feed', 'simulations', 'samples', 'workbench', 'results', 'result-image']) {
     files.set(`/${name}.js`, [`web/${name}.js`, 'text/javascript; charset=utf-8']);
 }
 for (const key of Object.keys(samples)) {

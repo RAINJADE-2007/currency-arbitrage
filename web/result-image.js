@@ -1,11 +1,11 @@
 import { describeParameters, describeSearch, displayNumber, routeNames, routeSummary, noReturnReason } from './workbench.js';
 
 // 图片用于讲解当前结果，数值适量舍入。可复算的原始报价和全精度步骤保留在 TXT 记录中。
-export function figureContent({ options, reply, names, selected }) {
+export function figureContent({ options, reply, names, selected, simulation }) {
     const search = options.method === 'search';
     const choice = search ? reply.routes[selected] : reply.hasCandidate ? reply : undefined;
-    const notes = [];
-    const reason = noReturnReason(reply, options);
+    const notes = simulation ? ['教学模拟 · 对照边 ' + simulation.quote] : [];
+    const reason = noReturnReason(reply, options, simulation);
     if (reason) notes.push(reason);
     if (search) {
         notes.push(`扫描 ${reply.scanned} 次，发现 ${reply.found} 条，列出 ${reply.routes.length} 条。`);
@@ -13,14 +13,14 @@ export function figureContent({ options, reply, names, selected }) {
         if (reply.numericSkipped) notes.push(`${reply.numericSkipped} 条候选的金额超出范围。`);
     }
     if (choice) {
-        notes.push(routeSummary(choice));
+        notes.push(routeSummary(choice, simulation));
         const path = routeNames(choice, names);
         const title = search ? `简单闭环 · 第 ${selected + 1} 条`
             : options.method === 'dag' ? '限步最优回程' : '已复核负环候选';
         return {
             heading: `${title}    /    ${choice.steps.length} 步`,
             rows: [{ name: path.join(' → '), value: '+' + displayNumber(choice.profitPercent) + '%' }],
-            amounts: `${displayNumber(options.amount)} ${path[0]}    →    ${displayNumber(choice.finalAmount)} ${path[0]}       利润  ${displayNumber(choice.profit)} ${path[0]}`,
+            amounts: `${displayNumber(options.amount)} ${path[0]}    →    ${displayNumber(choice.finalAmount)} ${path[0]}       ${simulation?.method === 'covered' ? '折现差额' : '利润'}  ${displayNumber(choice.profit)} ${path[0]}`,
             notes,
         };
     }
@@ -72,9 +72,10 @@ export function makeResultImage(graphImage, data, edgeCount) {
     const ink = '#12283e', muted = '#455e76', teal = '#057364';
     const pad = 42;
     line('B13    /    套汇工作台', pad, 32, 490, 18, 650, teal);
-    line(`${data.names.length} 个币种    ·    ${edgeCount} 条兑换边`, width - pad, 32, 480, 18, 500, muted, 'right');
+    const unit = data.simulation?.states ? '个账户状态' : '个币种';
+    line(`${data.names.length} ${unit}    ·    ${edgeCount} 条有向边`, width - pad, 32, 480, 18, 500, muted, 'right');
     line(data.label, pad, 72, width - pad * 2, 32, 700, ink);
-    line(describeParameters(data.options) + '   ·   本金 ' + displayNumber(data.options.amount), pad, 111, width - pad * 2, 20, 500, muted);
+    line(describeParameters(data.options, data.simulation) + '   ·   本金 ' + displayNumber(data.options.amount), pad, 111, width - pad * 2, 20, 500, muted);
     ctx.fillStyle = '#102336';
     ctx.fillRect(0, 140, width, mapHeight);
     const mapWidth = graphImage.width * mapHeight / graphImage.height;
@@ -91,7 +92,7 @@ export function makeResultImage(graphImage, data, edgeCount) {
     ctx.fillStyle = '#dae5ee';
     ctx.fillRect(pad, height - 67, width - 2 * pad, 1);
     const density = edgeCount > 500 ? '稠密图已简化背景连线。' : '';
-    line(density + '图中标注原始报价。金额按起点币种计算，完整路径与扣费明细见 TXT 计算记录。', pad, height - 33,
+    line(density + '图中标注原始倍率。金额按起点单位计算，完整路径与扣费明细见 TXT 计算记录。', pad, height - 33,
         width - 2 * pad, 17, 500, muted);
     return image;
 }

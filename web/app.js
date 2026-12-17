@@ -1,6 +1,7 @@
 import { validCurrency, parseDraft, serializeDraft, serializeSnapshot } from './draft.js';
 import { createGraphView } from './graph-view.js';
 import { createReferenceFeed } from './reference-feed.js';
+import { simulations, simulationFor, simulationDetails, createMethodPicker } from './simulations.js';
 import { examples, classroom, samples, samplePath } from './samples.js';
 import { createRequestSlot, parameters, reportText } from './workbench.js';
 import { textElement, renderResult, renderAnalysis, renderRoutes } from './results.js';
@@ -77,10 +78,23 @@ const diagnostic = byId('diagnostic-result');
 const draft = byId('draft');
 const sourceSelect = byId('sample');
 
-for (const [group, options] of [['example-options', examples], ['classroom-options', classroom]]) {
+for (const [group, options] of [['simulation-options', simulations], ['example-options', examples], ['classroom-options', classroom]]) {
     byId(group).append(...Object.entries(options).map(([id, item]) => new Option(item.label, id)));
 }
-const defaultSample = 'network_cross';
+const initialParams = new URLSearchParams(window.location.search);
+const linkedSample = initialParams.get('method');
+const defaultSample = Object.hasOwn(simulations, linkedSample) ? linkedSample : 'triangle';
+function chooseMethod(sample) {
+    if (!requireAppliedDraft()) return;
+    sourceSelect.value = sample;
+    void loadSample(sample);
+}
+const markMethod = createMethodPicker(byId('method-buttons'), chooseMethod);
+const quoteButtons = [byId('quote-base'), byId('quote-control')];
+quoteButtons.forEach((button, i) => button.addEventListener('click', () => {
+    const current = simulations[state.sample];
+    if (current && current.version !== i) chooseMethod(current.method + (i ? '_control' : ''));
+}));
 sourceSelect.value = defaultSample;
 
 function editorMessage(copy = '', error = false) {
@@ -289,6 +303,9 @@ function focusCurrency(name) {
 function renderEdges() {
     const edges = state.graph?.edges ?? [];
     const readOnly = isReferenceMode();
+    const spec = simulationFor(state.sample);
+    byId('edge-kind').hidden = !spec?.edgeNames;
+    byId('rate-heading').textContent = spec?.states ? '倍率' : '汇率';
     const query = byId('edge-search').value.trim().toLowerCase();
     const sort = byId('edge-sort').value;
     const chosen = new Set(state.cycle);
@@ -309,6 +326,7 @@ function renderEdges() {
         const row = document.createElement('tr');
         row.classList.toggle('is-cycle', chosen.has(index));
         row.append(textElement('td', from), textElement('td', to), textElement('td', rate));
+        if (spec?.edgeNames) row.append(textElement('td', spec.edgeNames[index] || '换汇'));
         if (state.weights) row.append(textElement('td', state.weights[index]));
         if (readOnly) return row;
         const actions = document.createElement('td');
@@ -338,7 +356,7 @@ function renderEdges() {
     if (rows.length === 0) {
         const row = document.createElement('tr');
         const cell = textElement('td', query ? '没有匹配的兑换边。' : readOnly ? '等待联网汇率。' : '当前草稿没有可显示的兑换边。');
-        cell.colSpan = 3 + Number(Boolean(state.weights)) + Number(!readOnly);
+        cell.colSpan = 3 + Number(Boolean(state.weights)) + Number(!readOnly) + Number(Boolean(spec?.edgeNames));
         row.append(cell);
         rows.push(row);
     }
@@ -349,6 +367,7 @@ function renderEdges() {
     byId('weight-head').hidden = !state.weights;
     byId('edges-caption').textContent = readOnly ? '同日参考汇率折算出的单向兑换比率。' : state.weights
         ? '负对数权重来自 C++ 模块 B1。'
+        : spec?.states ? '每条边表示该环节的金额倍率，换汇与其他环节分别标注。'
         : state.onlyCycle ? '仅展示所选路线涉及的兑换边，每个方向显示一次。' : '原始单向报价，不含手续费。';
 }
 
@@ -357,13 +376,31 @@ function refreshParameters() {
     byId('dag-options').hidden = !dag;
     byId('dag-limits').hidden = !dag;
     for (const id of ['dag-start', 'dag-steps', 'dag-fee']) byId(id).disabled = !dag;
-    const steps = byId('dag-steps').value || state.graph?.currencies.length || 1;
+    const spec = simulationFor(state.sample);
+    const covered = simulations[state.sample]?.method === 'covered';
+    byId('dag-steps').max = String(spec?.maxSteps ?? 100);
+    byId('dag-steps').placeholder = String(spec?.maxSteps ?? (state.graph?.currencies.length || 1));
+    byId('dag-start').disabled = !dag || covered;
+    byId('dag-fee').disabled = !dag || Boolean(spec?.states);
+    byId('start-label').textContent = spec?.states ? '起始账户' : '起点币种';
+    byId('limit-label').textContent = spec?.states ? '最多步数' : '最多兑换次数';
+    const steps = byId('dag-steps').value || spec?.maxSteps || state.graph?.currencies.length || 1;
     const fee = byId('dag-fee').value;
     byId('parameter-summary').textContent = dag ? `DAG · ${steps} 步 · ${fee || '—'}%` : 'Bellman–Ford';
     byId('method-note').textContent = dag ? '默认步数等于币种数。每次兑换均扣费，按收益率选择最优回程。'
         : '对照算法在全图中寻找一个负环候选，不应用指定起点、步数和手续费。';
     byId('search-note').textContent = dag ? '检测允许重复绕圈。检索只列简单闭环，最多展示 30 条。'
         : '检索多条路线时会切回分层模式，使用已设置的起点、步数和费用。';
+    if (dag && spec?.states) {
+        byId('method-note').textContent = covered ? '固定从期初美元出发，最多一期四步。借款成本已通过折现计入。'
+            : '两笔转账成本已分别写进边的倍率，不再统一扣费。';
+    }
+    if (!dag && spec?.states) byId('method-note').textContent = '全图查找一个负环候选，各环节成本已写入图中。';
+    if (dag && spec?.states) byId('parameter-summary').textContent = `DAG · ${steps} 步 · 成本已计入`;
+    if (dag && spec?.maxSteps) {
+        byId('search-note').textContent = covered ? '单期模型。最后一步按美元借款利率折现，结果为期初等值金额。'
+            : '每个快照最多模拟三步。切换时点会重新计算，不跨时点拼接报价。';
+    }
     for (const choice of byId('sample-cases').children) {
         const preset = samples[state.sample]?.cases?.[Number(choice.dataset.index)];
         if (!preset) continue;
@@ -384,9 +421,30 @@ function applyPreset([, start, steps, fee]) {
 
 function showSample(sample) {
     const spec = samples[sample];
+    const method = simulationFor(sample);
+    markMethod(sample);
+    byId('simulation-bar').hidden = !method;
+    byId('method-preview').hidden = !method;
+    byId('graph-title').textContent = method ? method.name + '模拟' : '汇率关系网';
+    byId('graph').setAttribute('aria-label', (method ? method.name + '模拟。' + method.note : '') +
+        '有向汇率关系网。可用聚焦币种选择框查看连接，完整汇率见汇率列表。');
+    byId('legend-node-label').textContent = method?.states ? '账户状态' : '币种';
+    byId('legend-edge-label').textContent = method?.states ? '资金流向' : '兑换方向';
+    if (method) {
+        quoteButtons.forEach((button, i) => {
+            button.textContent = method.versions[i];
+            button.setAttribute('aria-pressed', String(spec.version === i));
+        });
+        const details = simulationDetails(sample, state.graph);
+        byId('quote-change').textContent = details.quote;
+        byId('preview-assumptions').textContent = details.reference;
+        byId('preview-path').textContent = details.path;
+        byId('preview-change').textContent = (details.change > 0 ? '+' : '') + details.change + '%';
+        byId('preview-change').dataset.positive = String(details.change > 0);
+    }
     const imported = importedDatasets.has(sample);
     byId('sample-note').hidden = !spec && !imported;
-    byId('sample-note-title').textContent = imported ? '临时导入' : spec?.cases ? '课堂实验' : '示例说明';
+    byId('sample-note-title').textContent = imported ? '临时导入' : method ? '模拟说明' : spec?.cases ? '课堂实验' : '示例说明';
     byId('sample-expectation').textContent = spec?.note ?? (imported ? '刷新后临时列表会清空。需要保留时请导出，或保存为草稿。' : '');
     const presets = byId('sample-cases');
     presets.hidden = !spec?.cases;
@@ -398,7 +456,10 @@ function showSample(sample) {
         button.title = `起点 ${preset[1] || '全部币种'}，最多 ${preset[2]} 次，每笔 ${preset[3]}%`;
         button.type = 'button';
         button.dataset.index = String(index);
-        button.addEventListener('click', () => applyPreset(preset));
+        button.addEventListener('click', () => {
+            applyPreset(preset);
+            if (method && native) void runAction('dag');
+        });
         presets.append(button);
     });
     applyPreset(spec.cases[spec.preferred ?? 0]);
@@ -415,12 +476,21 @@ function changeDraft(source, sample = 'custom', allowInvalid = false, page = 0) 
     }
     const previous = state.sample;
     const sameDataset = previous === sample && sample === 'custom';
+    const pairedSnapshot = simulationFor(sample) && simulationFor(sample) === simulationFor(previous) && previous !== sample;
     cancelData();
     engineRequest.cancel();
     ++state.revision;
     state.source = source;
     state.graph = graph;
     state.sample = sample;
+    // 分享链接可直接打开某一张图。离开模拟或转为草稿时去掉旧链接参数。
+    if (runtime !== 'static') {
+        const location = new URL(window.location.href);
+        if (simulationFor(sample)) location.searchParams.set('method', sample);
+        else location.searchParams.delete('method');
+        if (sample !== referenceMode) location.searchParams.delete('rates');
+        if (location.href !== window.location.href) window.history.replaceState(null, '', location);
+    }
     state.weights = null;
     state.cycle = [];
     state.onlyCycle = false;
@@ -435,14 +505,16 @@ function changeDraft(source, sample = 'custom', allowInvalid = false, page = 0) 
     sourceSelect.value = sample;
     draft.value = source;
     setDraftDirty(false);
-    byId('graph-count').textContent = graph
+    const method = simulationFor(sample);
+    byId('graph-count').textContent = method?.states
+        ? `${graph.currencies.length} 个账户状态 · ${graph.edges.length} 个环节` : graph
         ? `${graph.currencies.length} 个币种 · ${graph.edges.length} 条兑换边` : '草稿有格式错误';
     byId('graph-hint').textContent = graph?.edges.length > 500
         ? '稠密图简化背景连线 · 聚焦查看完整连接'
         : window.matchMedia('(pointer: coarse)').matches ? '轻点聚焦 · 横向拖动节点 · 按钮缩放'
         : '点击聚焦 · 拖动调整 · Ctrl + 滚轮缩放';
     byId('rate').value = '';
-    if (!sameDataset && sample !== 'custom') {
+    if (!sameDataset && sample !== 'custom' && !pairedSnapshot) {
         byId('edge-search').value = '';
         byId('edge-sort').value = '';
         byId('dag-start').value = '';
@@ -451,7 +523,7 @@ function changeDraft(source, sample = 'custom', allowInvalid = false, page = 0) 
             byId('dag-fee').value = '0';
         }
     }
-    view.setGraph(graph, previewError, sample === 'custom' && !isReferenceMode());
+    view.setGraph(graph, previewError, Boolean(pairedSnapshot) || sample === 'custom', method);
     fillCurrencies();
     renderEdges();
     editorMessage();
@@ -556,7 +628,19 @@ async function loadSample(sample) {
         const response = await fetch(new URL(`../${samplePath(sample)}`, import.meta.url), { signal: ticket.signal });
         if (!response.ok) throw new Error('找不到示例文件。');
         const source = await response.text();
-        if (dataRequest.current(ticket)) changeDraft(source, sample, sample === 'invalid_rate');
+        if (!dataRequest.current(ticket)) return;
+        const method = simulationFor(sample);
+        // 同一实验换报价时保持起点、成本、本金和求解方式，避免一次改变多个实验条件。
+        const compare = method && method === simulationFor(state.sample) && sample !== state.sample;
+        const fields = ['solver', 'amount', 'dag-start', 'dag-steps', 'dag-fee'];
+        const previous = compare && fields.map(id => byId(id).value);
+        const rerun = compare && state.solution?.options.method === 'search' ? 'search' : null;
+        changeDraft(source, sample, sample === 'invalid_rate');
+        if (compare) {
+            fields.forEach((id, i) => { byId(id).value = previous[i]; });
+            refreshParameters();
+        }
+        if (method && native && byId('run-form').reportValidity()) void runAction(rerun || byId('solver').value);
     } catch (error) {
         if (dataRequest.current(ticket)) {
             sourceSelect.value = state.sample;
@@ -591,7 +675,7 @@ async function runAction(action) {
         try {
             options = parameters(action, state.graph, {
                 amount: byId('amount').value, start: byId('dag-start').value,
-                steps: byId('dag-steps').value, fee: byId('dag-fee').value,
+                steps: byId('dag-steps').value || String(simulationFor(state.sample)?.maxSteps ?? ''), fee: byId('dag-fee').value,
             });
         } catch (error) {
             renderResult(result, '请检查参数', error.message, 'warning');
@@ -622,7 +706,7 @@ async function runAction(action) {
             warn(...apiError(reply));
         } else if (solving) {
             const data = { options, reply, names: state.graph.currencies, source: state.source,
-                label, revision: state.revision };
+                label, simulation: simulationDetails(state.sample, state.graph), revision: state.revision };
             state.solution = data;
             if (action === 'search') {
                 renderRoutes(routes, result, data, index => selectRoute(data, index));
@@ -923,7 +1007,7 @@ byId('export-figure').addEventListener('click', async () => {
 });
 byId('download').addEventListener('click', () => {
     if (isReferenceMode() && !state.referenceSnapshot) return;
-    if (requireAppliedDraft()) downloadText(isReferenceMode() ? `reference-rates-${state.referenceSnapshot.date}.txt` : 'exchange-graph.txt', state.source);
+    if (requireAppliedDraft()) downloadText(isReferenceMode() ? `reference-rates-${state.referenceSnapshot.date}.txt` : simulationFor(state.sample) ? state.sample + '.txt' : 'exchange-graph.txt', state.source);
 });
 byId('export-result').addEventListener('click', () => {
     if (!state.solution || state.solution.revision !== state.revision || isDirty()) return;
@@ -953,9 +1037,9 @@ try {
     byId('storage-notice').hidden = false;
     byId('storage-notice').textContent = '没有读取到有效的已保存草稿。当前使用示例图，请导出重要数据。';
 }
-if (runtime !== 'static' && new URLSearchParams(window.location.search).get('rates') === 'online') {
+if (runtime !== 'static' && initialParams.get('rates') === 'online') {
     void loadSample(referenceMode);
-} else if (savedDraft !== null) {
+} else if (savedDraft !== null && !Object.hasOwn(simulations, linkedSample)) {
     changeDraft(savedDraft);
 } else {
     draft.value = state.source;
